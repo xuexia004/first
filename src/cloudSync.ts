@@ -112,7 +112,7 @@ export function projectNote(note?: Note): Note | null {
   if (issue.possiblePrs) result.issue.possiblePrs = issue.possiblePrs.map(publicPR)
   if (issue.prCheck) result.issue.prCheck = pick(issue.prCheck, ['timeline', 'open'])
   if (work) {
-    result.work = pick(work, ['step', 'touched', 'summary'])
+    result.work = pick(work, ['step', 'touched', 'summary', 'startedAt', 'via', 'archived'])
     const pr = work.pr
     if (pr) {
       const shared = pick(pr, ['title', 'fork', 'head', 'memo']) as NonNullable<Work['pr']>
@@ -128,7 +128,7 @@ export function projectNote(note?: Note): Note | null {
 }
 
 function privateWork(work: Work) {
-  const { step, touched, summary, pr, ...privateFields } = work
+  const { step, touched, summary, pr, via, archived, startedAt, ...privateFields } = work
   const previousBody = pr?.previousBody ?? (pr?.bodyBasis ? undefined : pr?.body)
   return previousBody === undefined ? privateFields : { ...privateFields, pr: { previousBody } }
 }

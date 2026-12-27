@@ -4,6 +4,11 @@ import {
   Bookmark,
   CheckCircle2,
   Compass,
+  ListTodo,
+  Shuffle,
+  RefreshCw,
+  UserRound,
+  GraduationCap,
   FilePenLine,
   GitPullRequest,
   Github,
@@ -15,7 +20,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react'
-import { Dialog, FilterDialog, Preferences, ScanDialog } from './Controls'
+import { Dialog, FilterDialog, ScanDialog } from './Controls'
 import { Empty, IssueDetail, IssueList, pageSize } from './IssueList'
 import { Records, Workspace } from './Workspace'
 import { NoteConflict, useNotes } from './NoteSync'
@@ -45,7 +50,10 @@ import type { SearchResult } from './search'
 import './style.css'
 import './agent.css'
 import './account.css'
-import { Account } from './Account'
+import { PersonalSpace, syncLabel, type PersonalSection } from './Account'
+import { OpenTasks, Progress, activeTasks } from './Progress'
+import { batchOrder, freshBatch, useDiscovery, timeText, type Source } from './discovery'
+import './desktop.css'
 import { identity, type Identity } from './session'
 import { useAccountData } from './accountData'
 
@@ -54,6 +62,7 @@ const AgentPanel = lazy(() => import('./AgentPanel'))
 
 const views = [
   ['discover', Compass, '发现 Issue'],
+  ['progress', ListTodo, '进行中'],
   ['saved', Bookmark, '我的收藏'],
   ['drafts', FilePenLine, '草稿箱'],
   ['records', Route, '贡献记录'],
@@ -62,44 +71,80 @@ const icons = { investigate: CheckCircle2, discuss: MessagesSquare, active: GitP
 
 function App({ initial, account }: { account: Identity; initial: Awaited<ReturnType<typeof initialNotes>> }) {
   const [last, setLast, scanError] = useLocal<Scan | null>('last', null)
-  const [demo, setDemo] = useLocal('demo', true)
+  const [source, setSource] = useLocal<Source>(
+    'source',
+    showcase || new URLSearchParams(location.search).has('demo') ? 'demo' : 'home',
+  )
+  const mode: Source = showcase ? 'demo' : source === 'scan' && !last ? 'home' : source
+  const [batch, setBatch] = useState(() => freshBatch())
+  const [section, setSection] = useState<PersonalSection | undefined>(() =>
+    location.hash.startsWith('#space/')
+      ? location.hash.endsWith('account')
+        ? 'account'
+        : location.hash.endsWith('preferences')
+          ? 'preferences'
+          : 'profile'
+      : undefined,
+  )
+  const [feedTab, changeFeedTab] = useState<'all' | 'new' | 'help'>('all')
   const [view, setView] = useState<View>('discover')
   const [tab, setTab] = useState<Status>(() => {
-    if (!showcase && !demo && last)
+    if (mode === 'scan' && last)
       return statusKeys.find((s) => last.issues.some((i) => category(i) === s)) ?? 'investigate'
     return 'investigate'
   })
   const [query, setQuery] = useState('')
   const [repo, setRepo] = useState('')
   const [filters, setFilters] = useState(defaultFilters)
-  const [sort, setSort] = useState('rank')
+  const [sort, setSort] = useState(mode === 'home' ? 'mixed' : 'rank')
   const [currentPage, setPage] = useState(0)
   const [selected, setSelected] = useState('')
-  const [modal, setModal] = useState<'search' | 'scan' | 'preferences' | 'filters' | 'tour' | null>(null)
+  const [modal, setModal] = useState<'search' | 'scan' | 'filters' | 'tour' | null>(null)
   const [agentOpen, setAgentOpen] = useState(false)
   const [opening, setOpening] = useState('')
   const pending = useRef<AbortController | null>(null)
   const [notice, setNotice] = useState('')
   const data = useAccountData(account.session)
   const sync = useNotes(initial, account.session, data.onRecords, data.sharing)
-  useEffect(() => { if (account.message) toast(account.message) }, [account.message])
+  useEffect(() => {
+    if (account.message) toast(account.message)
+  }, [account.message])
   const { notes, update: setNotes, failed: noteError, conflict } = sync
-  const { skills, saveSkills: setSkills, failed: skillError } = data
+  const { skills, failed: skillError } = data
+  const status = noteError ? 'error' : sync.cloudStatus
+  const discovery = useDiscovery(mode === 'home', skills)
+  const tasks = activeTasks(notes)
+  const profile = {
+    experience: data.experience,
+    timeBudget: data.timeBudget,
+    favorites: new Set(
+      Object.values(notes)
+        .filter((n) => n.saved)
+        .map((n) => n.issue.repo.toLowerCase()),
+    ),
+  }
+  const homeState = useRef<{
+    sort: string
+    tab: Status
+    query: string
+    repo: string
+    selected: string
+    page: number
+    filters: typeof defaultFilters
+    y: number
+  } | null>(null)
   const routeIssue = useCallback(() => {
     if (!location.hash.startsWith('#review/')) return null
-    const candidates = [
-      ...demoIssues,
-      ...Object.values(notes).map((n) => n.issue),
-      ...(last?.issues ?? []),
-    ]
+    const candidates = [...demoIssues, ...Object.values(notes).map((n) => n.issue), ...(last?.issues ?? [])]
     return candidates.find((i) => '#review/' + encodeURIComponent(issueId(i)) === location.hash) ?? null
   }, [last, notes])
   const [selectedReview, setReview] = useState(routeIssue)
   const review = selectedReview && (notes[issueId(selectedReview)]?.issue ?? selectedReview)
   const timer = useRef<number | undefined>(undefined)
   const discover = view === 'discover'
-  const scan = showcase || demo ? null : last
-  const allIssues = scan?.issues ?? demoIssues
+  const scan = mode === 'scan' ? last : null
+  const home = mode === 'home' && discover
+  const allIssues = home ? (discovery.feed?.issues ?? []) : (scan?.issues ?? demoIssues)
   const collection = discover
     ? allIssues
     : Object.values(notes)
@@ -107,29 +152,53 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
         .map((n) => n.issue)
   const repos = Array.from(new Map(collection.map((i) => [i.repo, i])).values())
   const matches = filterIssues(collection, query, repo, filters)
-  const ranked = matches
-    .filter((i) => !discover || category(i) === tab)
-    .sort((a, b) =>
-      sort === 'recent'
-        ? Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
-        : sort === 'comments'
-          ? b.comments - a.comments
-          : score(b, skills) - score(a, skills),
-    )
+  const feedTabs = [
+    ['all', '为你推荐', (i: Issue) => !!i],
+    ['new', '新手友好', (i: Issue) => i.labels.some((l) => /good first|beginner/i.test(l))],
+    ['help', '欢迎协助', (i: Issue) => i.labels.some((l) => /help wanted/i.test(l))],
+  ] as const
+  const candidates = matches.filter(
+    (i) => !discover || (home ? feedTabs.find((t) => t[0] === feedTab)![2](i) : category(i) === tab),
+  )
+  const ranks = new Map(candidates.map((i) => [i, score(i, skills, profile)]))
+  const rank = (i: Issue) => ranks.get(i) ?? 0
+  const ranked =
+    home && sort === 'mixed'
+      ? batchOrder(candidates, rank, batch, issueId)
+      : candidates.sort((a, b) =>
+          sort === 'recent'
+            ? Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
+            : sort === 'comments'
+              ? b.comments - a.comments
+              : rank(b) - rank(a),
+        )
   const page = Math.max(0, Math.min(currentPage, Math.ceil(ranked.length / pageSize) - 1))
   const issue =
     ranked.slice(page * pageSize, (page + 1) * pageSize).find((i) => issueId(i) === selected) ||
     ranked[page * pageSize]
-  const focus = review ?? (view === 'records' ? undefined : issue)
+  const focus = review ?? (view === 'records' || view === 'progress' ? undefined : issue)
+  const nav = section ? 'space' : review ? 'progress' : view
   const activeFilters = Object.values(filters).filter(Boolean).length
 
   useEffect(() => {
     document.title =
-      (review ? '贡献工作区' : views.find(([key]) => view === key)?.[2]) + ' · ContribLens'
-  }, [view, review])
+      (section ? '个人空间' : review ? review.title : views.find(([key]) => view === key)?.[2]) +
+      ' · ContribLens'
+  }, [view, review, section])
   useEffect(() => {
     function syncRoute() {
       pending.current?.abort()
+      if (location.hash.startsWith('#space/')) {
+        setSection(
+          location.hash.endsWith('account')
+            ? 'account'
+            : location.hash.endsWith('preferences')
+              ? 'preferences'
+              : 'profile',
+        )
+        return
+      }
+      setSection(undefined)
       const target = routeIssue()
       setReview(target)
       setModal(null)
@@ -138,7 +207,10 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
       } else {
         if (location.hash) history.replaceState(null, '', location.href.split('#')[0])
         const list = history.state?.list
-        if (!list) return
+        if (!list) {
+          setView('discover')
+          return
+        }
         setView(list.view)
         setTab(list.tab)
         setSelected(list.selected)
@@ -154,8 +226,16 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     return () => window.removeEventListener('popstate', syncRoute)
   }, [routeIssue])
   useEffect(() => {
-    if (!review && location.hash) history.replaceState(null, '', location.href.split('#')[0])
-  }, [review])
+    if (!section && !review && location.hash && !location.hash.startsWith('#review/'))
+      history.replaceState(null, '', location.href.split('#')[0])
+  }, [review, section])
+  // A new device may receive the saved task after the initial session check.
+  useEffect(() => {
+    if (!review && !section && location.hash.startsWith('#review/')) {
+      const target = routeIssue()
+      if (target) setReview(target)
+    }
+  }, [routeIssue, review, section])
   function toast(message: string) {
     window.clearTimeout(timer.current)
     setNotice(message)
@@ -172,18 +252,73 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     setRepo('')
     go()
   }
-  function navigate(v: View) {
+  function rememberList() {
+    const list = { view, tab, selected, filters, repo, query, sort, page, y: window.scrollY }
+    if (discover && !review && !section) homeState.current = list
+    if (!review && !section) history.replaceState({ list }, '', location.href.split('#')[0])
+  }
+  function personal(target: PersonalSection = 'profile') {
     pending.current?.abort()
-    if (review) history.replaceState(null, '', location.href.split('#')[0])
-    setReview(null)
-    setView(v)
-    reset()
+    rememberList()
+    setAgentOpen(false)
+    if (section) history.replaceState(history.state, '', '#space/' + target)
+    else history.pushState({ fromApp: true }, '', '#space/' + target)
+    setSection(target)
     window.scrollTo(0, 0)
   }
-  function showReview(target = issue, change?: Partial<Note>, reload = false) {
+  function changeSection(next: PersonalSection) {
+    history.replaceState(history.state, '', '#space/' + next)
+    setSection(next)
+  }
+  function navigate(v: View, clear = false) {
+    pending.current?.abort()
+    if (!review && !section) rememberList()
+    if (review || section) history.replaceState(null, '', location.href.split('#')[0])
+    setReview(null)
+    setSection(undefined)
+    setView(v)
+    const before = homeState.current
+    if (!clear && v === 'discover' && before && (!discover || review || section)) {
+      setSort(before.sort)
+      setTab(before.tab)
+      setQuery(before.query)
+      setRepo(before.repo)
+      setSelected(before.selected)
+      setPage(before.page)
+      setFilters(before.filters)
+      requestAnimationFrame(() => window.scrollTo(0, before.y))
+    } else {
+      reset()
+      window.scrollTo(0, 0)
+    }
+  }
+  function switchSource(next: Source) {
+    navigate('discover', true)
+    homeState.current = null
+    setSource(next)
+    setSort(next === 'home' ? 'mixed' : 'rank')
+    setTab('investigate')
+    changeFeedTab('all')
+    setBatch(freshBatch())
+  }
+  function shuffle() {
+    setBatch(freshBatch(ranked.slice(page * pageSize, (page + 1) * pageSize).map(issueId)))
+    setSort('mixed')
+    go()
+  }
+  function showReview(target = issue, change?: Partial<Note>, reload = false, preview = false) {
     if (!target) return
     pending.current?.abort()
-    if (target.pending || (!target.demo && (reload || !target.prCheck))) {
+    const known = notes[issueId(target)]
+    if (
+      !reload &&
+      target.pending &&
+      known?.work &&
+      known.issue.prCheck &&
+      known.issue.updatedAt === target.updatedAt
+    )
+      target = known.issue
+    if (!preview && (target.pending || (!target.demo && (reload || !target.prCheck)))) {
       const controller = new AbortController()
       pending.current = controller
       setOpening(issueId(target))
@@ -203,8 +338,11 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           showReview(i, change)
         })
         .catch((err) => {
-          if (!controller.signal.aborted)
-            toast(err instanceof Error ? err.message : '核实失败，请重试。')
+          if (controller.signal.aborted) return
+          if (!reload && target.pending && !change) {
+            showReview(target, undefined, false, true)
+            toast('核实暂不可用，已打开原文。提交前请刷新证据。')
+          } else toast(err instanceof Error ? err.message : '核实失败，请重试。')
         })
         .finally(() => {
           if (pending.current === controller) setOpening('')
@@ -221,7 +359,10 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
       ...(changed ? { verified: [] } : {}),
       ...change,
       work: {
-        step: view === 'drafts' ? 0 : (old?.work?.step ?? 0),
+        step: view === 'drafts' && !review ? 0 : (old?.work?.step ?? 0),
+        archived: false,
+        startedAt: old?.work?.startedAt ?? old?.work?.touched ?? new Date().toISOString(),
+        via: old?.work?.via ?? (target.demo ? 'demo' : scan?.query ? 'search' : scan ? 'scan' : 'feed'),
         ...change?.work,
         touched: new Date().toISOString(),
       },
@@ -231,18 +372,27 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
       window.scrollTo(0, 0)
       return
     }
-    const list = {
-      view,
-      tab,
-      selected: issueId(target),
-      filters,
-      repo,
-      query,
-      sort,
-      page,
-      y: window.scrollY,
+    if (!review) {
+      setSelected(issueId(target))
+      if (discover)
+        homeState.current = {
+          sort,
+          tab,
+          query,
+          repo,
+          filters,
+          page,
+          selected: issueId(target),
+          y: window.scrollY,
+        }
+      history.replaceState(
+        {
+          list: { view, tab, selected: issueId(target), filters, repo, query, sort, page, y: window.scrollY },
+        },
+        '',
+        location.href.split('#')[0],
+      )
     }
-    if (!review) history.replaceState({ list }, '', location.href.split('#')[0])
     history.pushState({ fromList: true }, '', '#review/' + encodeURIComponent(issueId(target)))
     setReview(target)
     window.scrollTo(0, 0)
@@ -259,8 +409,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
       }
       // Merge async results with any edits made while the request was in flight.
       if (patch.work) note.work = { ...prev[key]?.work, ...patch.work }
-      if (!note.work && !note.saved && !note.verified?.length && note.draft === undefined)
-        delete next[key]
+      if (!note.work && !note.saved && !note.verified?.length && note.draft === undefined) delete next[key]
       else next[key] = note
       return next
     })
@@ -289,9 +438,8 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
         return next
       })
     }
-    setDemo(!result)
     setModal(null)
-    navigate('discover')
+    switchSource(result ? 'scan' : 'demo')
     setTab(statusKeys.find((s) => result?.issues.some((i) => category(i) === s)) ?? 'investigate')
     setSort('rank')
     toast(result ? `已载入 ${result.issues.length} 条 Issue` : '已返回演示数据')
@@ -303,6 +451,23 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     setModal(null)
   }
   function empty() {
+    if (home && !collection.length) {
+      if (discovery.loading)
+        return (
+          <div className="card waiting-feed" role="status">
+            <RefreshCw className="spinning" />
+            正在读取 GitHub 公开 Issue…
+          </div>
+        )
+      return (
+        <Empty
+          title="暂时无法获取推荐"
+          text={discovery.error || '未找到开放的 Issue。'}
+          action="重新加载"
+          onClick={discovery.refresh}
+        />
+      )
+    }
     if (collection.length === 0) {
       if (discover)
         return (
@@ -342,7 +507,8 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
         text="可以切换分类，查看其他任务。"
         action="查看其他分类"
         onClick={() => {
-          setTab(category(collection[0]))
+          if (home) changeFeedTab('all')
+          else setTab(category(collection[0]))
           go()
         }}
       />
@@ -360,11 +526,13 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             {views.map(([key, Icon, text]) => (
               <button
                 key={key}
-                aria-current={view === key ? 'page' : undefined}
+                aria-label={text}
+                aria-current={nav === key ? 'page' : undefined}
                 onClick={() => navigate(key)}
               >
                 <Icon />
                 {text}
+                {key === 'progress' && tasks.length > 0 && <small>{tasks.length}</small>}
               </button>
             ))}
           </nav>
@@ -372,7 +540,10 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             className="pi-toggle"
             aria-label="Pi Agent 助手"
             aria-expanded={agentOpen}
-            onClick={() => setAgentOpen((v) => !v)}
+            onClick={() => {
+              if (section) navigate('discover')
+              setAgentOpen((v) => !v)
+            }}
           >
             <span className="pi-orb">
               <Sparkles size={14} />
@@ -385,15 +556,23 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           </button>
           <span className="divider" />
           <button
-            className="icon preference"
-            title="推荐偏好"
-            aria-label="推荐偏好"
-            onClick={() => setModal('preferences')}
+            className="personal-nav"
+            aria-label="个人空间"
+            aria-current={section ? 'page' : undefined}
+            onClick={() => personal(data.conflict ? 'account' : 'profile')}
+            title="个人空间"
           >
-            <SlidersHorizontal />
+            <span>
+              {data.displayName || account.session ? (
+                Array.from(data.displayName || account.session?.user.login || '')[0]?.toUpperCase()
+              ) : (
+                <UserRound />
+              )}
+            </span>
+            <div>
+              个人空间<small>{account.session ? syncLabel(data, status) : '游客模式'}</small>
+            </div>
           </button>
-          {!showcase && <Account identity={account} data={data} status={noteError ? 'error' : sync.cloudStatus}
-            syncNow={sync.syncNow} />}
         </div>
       </header>
       {(noteError || skillError || scanError) && (
@@ -408,31 +587,66 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           remote={conflict.remote}
           resolve={async (keepLocal) => {
             const updated = await sync.resolve(keepLocal)
-            if (!keepLocal && review && issueId(review) === conflict.id)
-              setReview(updated?.issue ?? null)
+            if (!keepLocal && review && issueId(review) === conflict.id) setReview(updated?.issue ?? null)
           }}
         />
       )}
       {review && sync.stale === issueId(review) && !conflict && (
         <p className="note-stale" role="status">
           另一标签页{account.session && '或设备'}已更新当前任务。继续编辑时可对比两个版本。
-          <button className="text-btn" onClick={async () => setReview((await sync.load(sync.stale))?.issue ?? null)}>
+          <button
+            className="text-btn"
+            onClick={async () => setReview((await sync.load(sync.stale))?.issue ?? null)}
+          >
             载入最新版本
           </button>
         </p>
       )}
-      {review ? (
-        <Workspace
-          key={issueId(review)}
-          stale={sync.stale === issueId(review) || conflict?.id === issueId(review)}
-          refresh={() => showReview(review, undefined, true)}
-          refreshing={opening === issueId(review)}
-          issue={review}
-          back={() => (history.state?.fromList ? history.back() : navigate('discover'))}
-          note={notes[issueId(review)]}
-          update={(patch) => update(review, patch)}
-          toggle={() => save(review)}
+      {section ? (
+        <PersonalSpace
+          section={section}
+          setTab={changeSection}
+          identity={account}
+          data={data}
+          status={status}
+          notes={notes}
           toast={toast}
+          syncNow={sync.syncNow}
+          back={() => (history.state?.fromApp ? history.back() : navigate('discover'))}
+        />
+      ) : review ? (
+        <>
+          <div className="wrap task-tabs">
+            <OpenTasks
+              tasks={tasks}
+              open={(i) => showReview(i)}
+              list={() => navigate('progress')}
+              current={review}
+            />
+          </div>
+          <Workspace
+            key={issueId(review)}
+            stale={sync.stale === issueId(review) || conflict?.id === issueId(review)}
+            refresh={() => showReview(review, undefined, true)}
+            refreshing={opening === issueId(review)}
+            issue={review}
+            back={() => (history.state?.fromList ? history.back() : navigate('discover'))}
+            note={notes[issueId(review)]}
+            update={(patch) => update(review, patch)}
+            toggle={() => save(review)}
+            toast={toast}
+          />
+        </>
+      ) : view === 'progress' ? (
+        <Progress
+          tasks={tasks}
+          open={(i) => showReview(i)}
+          list={() => navigate('discover')}
+          records={() => navigate('records')}
+          archive={(i) => {
+            update(i, { work: { archived: true } })
+            toast('已归档到贡献记录')
+          }}
         />
       ) : view === 'records' ? (
         <Records
@@ -458,10 +672,33 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                   : '草稿箱'}
             </h1>
             <div className="stats">
-              {discover && !scan && (
+              {home && (
+                <>
+                  <Github size={15} /> <b>{repos.length}</b> 个仓库 · <b>{collection.length}</b> 条公开 Issue
+                  {discovery.feed && (
+                    <span>
+                      {' '}
+                      · {timeText(discovery.feed.fetchedAt)} 更新{discovery.feed.partial && ' · 部分结果'}
+                    </span>
+                  )}
+                  <button
+                    className="icon"
+                    title="刷新 GitHub 推荐"
+                    aria-label="刷新 GitHub 推荐"
+                    disabled={discovery.loading}
+                    onClick={() => {
+                      reset()
+                      discovery.refresh()
+                    }}
+                  >
+                    <RefreshCw size={15} className={discovery.loading ? 'spinning' : ''} />
+                  </button>
+                </>
+              )}
+              {discover && mode === 'demo' && (
                 <>
                   <b>{repos.length}</b> 个仓库 · <b>{collection.length}</b> 条示例 Issue
-                  <span className="demo-mark">v0.3 · 演示数据</span>
+                  <span className="demo-mark">演示数据</span>
                 </>
               )}
               {discover && scan?.query && (
@@ -474,11 +711,8 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                     <Search />
                     {scan.query}
                   </button>
-                  · {scan.incomplete ? '部分结果' : (scan.total ?? 0).toLocaleString() + ' 条匹配'} ·
-                  已取 {scan.issues.length} 条
-                  <button className="text-btn" onClick={() => showScan(null)}>
-                    返回演示
-                  </button>
+                  · {scan.incomplete ? '部分结果' : (scan.total ?? 0).toLocaleString() + ' 条匹配'} · 已取{' '}
+                  {scan.issues.length} 条
                 </>
               )}
               {discover && scan && !scan.query && (
@@ -494,9 +728,6 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                     minute: '2-digit',
                   })}{' '}
                   扫描
-                  <button className="text-btn" onClick={() => showScan(null)}>
-                    返回演示
-                  </button>
                 </>
               )}
               {!discover &&
@@ -504,9 +735,49 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                   ? `已收藏 ${collection.length} 条 Issue，随时继续调查。`
                   : `共 ${collection.length} 份草稿，发布前请核对最新讨论。`)}
             </div>
+            {discover && !showcase && (
+              <div className="feed-actions">
+                {home ? (
+                  <button className="btn" onClick={shuffle} disabled={ranked.length < 2}>
+                    <Shuffle />
+                    换一批
+                  </button>
+                ) : (
+                  <button className="btn" onClick={() => switchSource('home')}>
+                    <Compass />
+                    返回推荐
+                  </button>
+                )}
+                {mode !== 'demo' && (
+                  <button className="btn" onClick={() => switchSource('demo')}>
+                    <GraduationCap />
+                    演示练习
+                  </button>
+                )}
+              </div>
+            )}
           </section>
+          {home && discovery.error && discovery.feed && (
+            <p className="feed-notice">本次刷新失败，保留上次结果。{discovery.error}</p>
+          )}
           <div className="toolbar">
-            {discover ? (
+            {home ? (
+              <div className="tabs feed-tabs">
+                {feedTabs.map(([code, label, filter]) => (
+                  <button
+                    key={code}
+                    aria-pressed={feedTab === code}
+                    onClick={() => {
+                      changeFeedTab(code)
+                      go()
+                    }}
+                  >
+                    {label}
+                    <b>{matches.filter(filter).length}</b>
+                  </button>
+                ))}
+              </div>
+            ) : discover ? (
               <div className="tabs">
                 {statusKeys.map((s) => {
                   const Icon = icons[s]
@@ -573,6 +844,8 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           {issue ? (
             <div className="grid">
               <IssueList
+                profile={profile}
+                mixed={home}
                 items={ranked}
                 notes={notes}
                 skills={skills}
@@ -599,8 +872,16 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                 drafts={view === 'drafts'}
               />
               <IssueDetail
+                profile={profile}
+                inProgress={!!notes[issueId(issue)]?.work && !notes[issueId(issue)]?.work?.archived}
                 key={issueId(issue)}
-                issue={issue}
+                issue={
+                  issue.pending &&
+                  notes[issueId(issue)]?.issue.prCheck &&
+                  notes[issueId(issue)].issue.updatedAt === issue.updatedAt
+                    ? notes[issueId(issue)].issue
+                    : issue
+                }
                 skills={skills}
                 review={() => showReview()}
                 opening={opening === issueId(issue)}
@@ -621,9 +902,10 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             focus={{
               issue: focus,
               note: focus ? notes[issueId(focus)] : undefined,
+              profile,
               skills,
               issues:
-                view === 'records'
+                view === 'records' || view === 'progress'
                   ? Object.values(notes)
                       .filter((n) => n.work)
                       .map((n) => n.issue)
@@ -633,7 +915,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             close={() => setAgentOpen(false)}
             open={showReview}
             showResults={showResults}
-            preferences={() => setModal('preferences')}
+            preferences={() => personal('preferences')}
             onSearch={() => setModal('search')}
           />
         </Suspense>
@@ -642,18 +924,36 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
         <Dialog title="第一次开源贡献" close={close}>
           <p>用示例 #218 体验从核对需求到合并 PR 的全过程。</p>
           <ol className="tour">
-            <li><b>核对需求</b>　阅读 Issue、关联工作和讨论，逐项确认。</li>
-            <li><b>尝试修复</b>　点击 Pi 助手的「演练修复与验证」，检查差异后采纳补丁。也可按步骤手动修改。</li>
-            <li><b>模拟提交</b>　查看回归结果，审阅 PR 草稿，模拟提交并切换评审状态。</li>
+            <li>
+              <b>核对需求</b>　阅读 Issue、关联工作和讨论，逐项确认。
+            </li>
+            <li>
+              <b>尝试修复</b>　点击 Pi 助手的「演练修复与验证」，检查差异后采纳补丁。也可按步骤手动修改。
+            </li>
+            <li>
+              <b>模拟提交</b>　查看回归结果，审阅 PR 草稿，模拟提交并切换评审状态。
+            </li>
           </ol>
-          <p className="explain">这里使用虚构任务和内置文档检查。记录只保存在此浏览器中。演示不会连接 GitHub、外部模型或执行代码。</p>
+          <p className="explain">
+            这里使用虚构任务和内置文档检查。记录只保存在此浏览器中。演示不会连接 GitHub、外部模型或执行代码。
+          </p>
           <footer>
-            <button className="text-btn" onClick={close}>自主探索</button>
-            <button className="btn primary" onClick={() => {
-              close()
-              showReview(demoIssues.find((i) => i.number === 218), { work: { step: 0 } })
-              setAgentOpen(true)
-            }}>体验 #218</button>
+            <button className="text-btn" onClick={close}>
+              自主探索
+            </button>
+            <button
+              className="btn primary"
+              onClick={() => {
+                close()
+                showReview(
+                  demoIssues.find((i) => i.number === 218),
+                  { work: { step: 0 } },
+                )
+                setAgentOpen(true)
+              }}
+            >
+              体验 #218
+            </button>
           </footer>
         </Dialog>
       )}
@@ -663,18 +963,6 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           close={close}
           onResult={showResults}
           initial={query || scan?.query || ''}
-        />
-      )}
-      {modal === 'preferences' && (
-        <Preferences
-          skills={skills}
-          close={close}
-          save={(v) => {
-            setSkills(v)
-            go()
-            close()
-            toast('推荐偏好已更新')
-          }}
         />
       )}
       {modal === 'filters' && (
@@ -694,7 +982,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           close={close}
           onResult={showScan}
           current={last?.query ? null : last}
-          demo={demo || !!scan?.query}
+          demo={mode !== 'scan' || !!scan?.query}
         />
       )}
       {notice && (

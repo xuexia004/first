@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useState } from 'react'
 import { ArrowUpRight, ClipboardCheck, Copy, GitPullRequest, RefreshCw, RotateCcw } from 'lucide-react'
 import { generatePR, prReminder, states, type StageProps, type Tracked, type PRWork } from './workflow'
 import { reviewDraft } from './prDraft'
+import { Select } from './SelectMenu'
 import './pull.css'
 
 function prNumber(value: string, repo: string) {
@@ -407,25 +408,21 @@ export function PullRequest(props: StageProps) {
                 </div>
                 <div className="pr-line">
                   {issue.demo ? (
-                    <select
-                      aria-label="模拟 PR 状态"
+                    <Select
+                      variant="inline"
+                      label="模拟 PR 状态"
                       value={tracked.state}
-                      onChange={(e) =>
+                      onChange={(state) =>
                         save({
                           tracked: {
                             ...tracked,
-                            state: e.target.value as Tracked['state'],
+                            state: state as Tracked['state'],
                             updatedAt: new Date().toISOString(),
                           },
                         })
                       }
-                    >
-                      {Object.entries(states).map(([key, name]) => (
-                        <option key={key} value={key}>
-                          模拟 · {name}
-                        </option>
-                      ))}
-                    </select>
+                      options={Object.entries(states).map(([key, name]) => [key, '模拟 · ' + name])}
+                    />
                   ) : (
                     <button
                       className="text-btn"

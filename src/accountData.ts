@@ -6,12 +6,37 @@ import { defaultSkills, useLocal } from './model'
 export type Turn = { q: string; answer: string; trace: Trace[]; error?: boolean; mode: string }
 type Item = CloudRecord & { dirty?: boolean; conflict?: CloudRecord; failed?: boolean }
 type Store = Record<string, Item>
+export type Profile = {
+  skills: string[]
+  displayName: string
+  bio: string
+  experience: 'any' | 'beginner' | 'intermediate' | 'advanced'
+  timeBudget: 'any' | 'short' | 'medium' | 'long'
+}
+
+const emptySettings: Omit<Profile, 'skills'> = {
+  displayName: '', bio: '', experience: 'any', timeBudget: 'any',
+}
+
+// Normalize the previous skills-only schema and JSONB key order before comparing versions.
+export function readProfile(value: object | null): Profile {
+  const item = (value ?? {}) as Partial<Profile>
+  return {
+    skills: item.skills ?? defaultSkills,
+    displayName: item.displayName ?? '',
+    bio: item.bio ?? '',
+    experience: item.experience ?? 'any',
+    timeBudget: item.timeBudget ?? 'any',
+  }
+}
+
 const profile = 'preferences'
 const id = (record: CloudRecord) => record.kind === 'profile' ? profile : 'chat:' + record.key
 
 // Compare only public fields. Tool traces (including local checks) stay on this device.
 function project(item: Item): CloudRecord {
   const { kind, key, version, value } = item
+  if (kind === 'profile' && value) return { kind, key, version, value: readProfile(value) }
   if (kind !== 'conversation' || !value) return { kind, key, version, value }
   const turns = (value as { turns: Turn[] }).turns.filter(t => !t.error)
     .map(({ q, answer, mode }) => ({ q, answer, mode }))
@@ -29,6 +54,7 @@ function readPending(key: string): Store {
 
 export function useAccountData(session?: ActiveSession) {
   const [skills, changeSkills, skillError] = useLocal('skills', defaultSkills)
+  const [settings, changeSettings, settingsError] = useLocal('personal', emptySettings)
   const [consent, setConsent, consentError] = useLocal('share-pi', false)
   const key = 'contriblens:pending:' + session?.user.id
   const [initial] = useState<Store>(() => session ? readPending(key) : {})
@@ -80,7 +106,7 @@ export function useAccountData(session?: ActiveSession) {
       return
     }
     data.current[k] = record
-    if (record.kind === 'profile') changeSkills((record.value as { skills: string[] } | null)?.skills ?? defaultSkills)
+    if (record.kind === 'profile') storeProfile(readProfile(record.value))
   }
 
   async function flush(k: string) {
@@ -140,9 +166,20 @@ export function useAccountData(session?: ActiveSession) {
     setConsent(enabled)
   }
 
-  function saveSkills(next: string[]) {
-    changeSkills(next)
-    if (session) edit(profile, { skills: next })
+  function storeProfile({ skills, ...other }: Profile) {
+    changeSkills(skills)
+    changeSettings(other)
+  }
+
+  function currentProfile() {
+    const record = data.current[profile]
+    return readProfile(record ? record.value : { skills, ...settings })
+  }
+
+  function saveProfile(patch: Partial<Profile>) {
+    const next = { ...currentProfile(), ...patch }
+    storeProfile(next)
+    if (session) edit(profile, next)
   }
 
   function conversation(context: string) {
@@ -176,10 +213,9 @@ export function useAccountData(session?: ActiveSession) {
   }
   const status: CloudStatus = conflict ? 'conflict' : entries.some(i => i.failed) ? 'error'
     : entries.some(i => i.dirty) ? 'pending' : 'idle'
-  const localSkills = data.current[profile]?.value as { skills: string[] } | undefined
   return {
-    skills: localSkills?.skills ?? skills, saveSkills, onRecords, conversation, sharing, consentToChats,
-    failed: skillError || consentError || storageError, status, conflict, resolve,
+    ...currentProfile(), saveProfile, onRecords, conversation, sharing, consentToChats,
+    failed: skillError || settingsError || consentError || storageError, status, conflict, resolve,
   }
 }
 

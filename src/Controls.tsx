@@ -1,36 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, Check, ChevronDown, CircleAlert, Github, ScanLine, X } from 'lucide-react'
-import { defaultFilters, defaultSkills, type Filters, type Scan } from './model'
+import { ArrowRight, Check, CircleAlert, Github, ScanLine, X } from 'lucide-react'
+import { defaultFilters, type Filters, type Scan } from './model'
 import type { Issue } from './types'
+import { Select } from './SelectMenu'
 
-export function Select({
-  value,
-  options,
-  label,
-  onChange,
-  icon,
-}: {
-  value: string
-  options: [string, string][]
-  label: string
-  onChange: (s: string) => void
-  icon?: ReactNode
-}) {
-  return (
-    <label className="select">
-      {icon}
-      <span>{options.find(([id]) => id === value)?.[1]}</span>
-      <ChevronDown size={15} />
-      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
-        {options.map(([id, name]) => (
-          <option key={id} value={id}>
-            {name}
-          </option>
-        ))}
-      </select>
-    </label>
-  )
-}
+export { Select }
 
 export function Dialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -201,83 +175,52 @@ export function ScanDialog({
   )
 }
 
-export function Preferences({
-  skills,
-  close,
-  save,
-}: {
-  skills: string[]
-  close: () => void
-  save: (s: string[]) => void
-}) {
-  const [chosen, set] = useState(skills)
+const technologies = ['Python', 'TypeScript', 'JavaScript', 'Rust', 'Go', 'Java', 'C++', 'C#', 'Ruby', 'Swift', 'Kotlin', 'PHP']
+const directions = ['文档', '测试', '修复', '重构', '功能', '设计', '无障碍']
+
+export function SkillPicker({ chosen, set }: { chosen: string[]; set: (skills: string[]) => void }) {
   const [typed, setTyped] = useState('')
-  const options = Array.from(
-    new Set([
-      'Python',
-      'TypeScript',
-      'JavaScript',
-      'Rust',
-      'Go',
-      'Java',
-      'C++',
-      '文档',
-      '测试',
-      '修复',
-      '重构',
-      '功能',
-      '设计',
-      '无障碍',
-      ...chosen,
-    ]),
-  )
-  return (
-    <Dialog title="推荐偏好" close={close}>
-      <p>选择你的技术栈和感兴趣的贡献方向。推荐分会随之更新，负责人和 PR 检查不受影响。</p>
-      <div className="chips skills">
-        {options.map((s) => (
-          <button
-            key={s}
-            aria-pressed={chosen.includes(s)}
-            disabled={chosen.length >= 50 && !chosen.includes(s)}
-            onClick={() => set(chosen.includes(s) ? chosen.filter((v) => v !== s) : [...chosen, s])}
-          >
-            {chosen.includes(s) && <Check size={15} />}
-            {s}
-          </button>
-        ))}
+  const custom = chosen.filter((s) => !technologies.includes(s) && !directions.includes(s))
+  const full = chosen.length >= 50
+  function toggle(name: string) {
+    if (chosen.includes(name)) set(chosen.filter((s) => s !== name))
+    else if (!full) set([...chosen, name])
+  }
+  function group(title: string, options: string[]) {
+    return (
+      <div className="skill-block" role="group" aria-label={title}>
+        <h3>{title}</h3>
+        <div className="chips skills">
+          {options.map((name) => (
+            <button type="button" key={name} aria-pressed={chosen.includes(name)}
+              disabled={full && !chosen.includes(name)} onClick={() => toggle(name)}>
+              {chosen.includes(name) && <Check size={14} />}
+              {name}
+            </button>
+          ))}
+        </div>
       </div>
-      <form
-        className="with-action"
-        onSubmit={(e) => {
-          e.preventDefault()
-          const t = typed.trim()
-          if (chosen.length < 50 && t && !chosen.some((x) => x.toLowerCase() === t.toLowerCase())) set([...chosen, t])
-          setTyped('')
-        }}
-      >
+    )
+  }
+  return (
+    <>
+      {group('技术栈', [...technologies, ...custom])}
+      <form className="with-action" onSubmit={(e) => {
+        e.preventDefault()
+        const name = typed.trim()
+        if (!name || full) return
+        const value = [...technologies, ...directions, ...custom].find((s) => s.toLowerCase() === name.toLowerCase()) ?? name
+        if (!chosen.includes(value)) set([...chosen, value])
+        setTyped('')
+      }}>
         <span className="input">
-          <input
-            aria-label="其他技术栈"
-            placeholder="其他语言或标签"
-            value={typed}
-            maxLength={35}
-            onChange={(e) => setTyped(e.target.value)}
-          />
+          <input aria-label="其他技术栈" placeholder={full ? '已选满 50 项' : '添加框架、语言或标签'}
+            maxLength={35} value={typed} onChange={(e) => setTyped(e.target.value)} />
         </span>
-        <button className="btn" disabled={!typed.trim() || chosen.length >= 50}>
-          添加
-        </button>
+        <button className="btn" disabled={!typed.trim() || full}>添加</button>
       </form>
-      <footer>
-        <button className="text-btn" onClick={() => set(defaultSkills)}>
-          恢复默认
-        </button>
-        <button className="btn primary" onClick={() => save(chosen)}>
-          保存偏好
-        </button>
-      </footer>
-    </Dialog>
+      {group('贡献方向', directions)}
+    </>
   )
 }
 
@@ -296,6 +239,7 @@ export function FilterDialog({
   return (
     <Dialog title="筛选 Issue" close={close}>
       {(['language', 'label'] as const).map((field) => {
+        const label = field === 'language' ? '仓库主语言' : 'Issue 标签'
         const options = [
           ...new Set(issues.flatMap((i) => (field === 'language' ? [i.language] : i.labels))),
         ]
@@ -303,13 +247,14 @@ export function FilterDialog({
           .sort()
         return (
           <label className="field" key={field}>
-            {field === 'language' ? '仓库主语言' : 'Issue 标签'}
-            <select value={draft[field]} onChange={(e) => set({ ...draft, [field]: e.target.value })}>
-              <option value="">不限</option>
-              {options.map((v) => (
-                <option key={v}>{v}</option>
-              ))}
-            </select>
+            {label}
+            <Select
+              variant="field"
+              label={label}
+              value={draft[field]}
+              onChange={v => set({ ...draft, [field]: v })}
+              options={[['', '不限'], ...options.map((v): [string, string] => [v, v])]}
+            />
           </label>
         )
       })}

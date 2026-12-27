@@ -284,6 +284,20 @@ class Accounts(unittest.TestCase):
         self.assertEqual(b.get(SYNC).json(), {"records": [deleted]})
         self.assertEqual(b.put(SYNC, json={**PROFILE, "version": 2}).json(), {**PROFILE, "version": 3})
 
+    def test_profile_upgrade_and_account_isolation(self):
+        a, other, bob = self.browser, self.device(), self.device()
+        self.login(a)
+        self.login(other)
+        self.login(bob, "bob")
+        self.assertEqual(a.put(SYNC, json=PROFILE).status_code, 200)
+        value = dict(skills=["Python", "Rust"], displayName="小雪", bio="编译器与测试",
+                     experience="advanced", timeBudget="medium")
+        record = {**PROFILE, "version": 1, "value": value}
+        self.assertEqual(other.put(SYNC, json=record).status_code, 200)
+        self.assertEqual(a.get(SYNC).json(), {"records": [{**record, "version": 2}]})
+        self.assertEqual(bob.get(SYNC).json(), {"records": []})
+        self.assertEqual(a.put(SYNC, json=record).status_code, 409)
+
     def test_private_invalid_and_untrusted_records_rejected_without_echo(self):
         a = self.browser
         self.login(a)
@@ -292,6 +306,10 @@ class Accounts(unittest.TestCase):
             {**PROFILE, "value": {"skills": ["x"] * 51}},
             {**PROFILE, "value": {"skills": ["n\x00ul"]}},
             {**PROFILE, "version": False},
+            *[{**PROFILE, "value": {"skills": [], **details}} for details in [
+                {"displayName": "a" * 41}, {"bio": "a" * 181}, {"experience": "expert"},
+                {"timeBudget": "60"}, {"bio": private + "\x00"}, {"displayName": None},
+            ]],
             {**CONVERSATION, "value": {"turns": [{"q": "q", "answer": "", "mode": "m", "trace": private}]}},
             {**NOTE, "key": "another/project#7"},
             {**NOTE, "value": {"issue": {**ISSUE, "url": "javascript:void(0)"}}},

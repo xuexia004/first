@@ -19,7 +19,7 @@ REF = "a" * 40
 
 def exercise(page, url):
     page.set_default_timeout(5000)
-    page.goto(url)
+    page.goto(url + "?demo=1")
     page.locator(".issue").first.wait_for()
     note = dict(
         issue=dict(

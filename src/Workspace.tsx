@@ -43,7 +43,7 @@ export function Workspace(props: WorkspaceProps) {
   const work = note?.work ?? {}
   const step = work.step ?? 0
   // Older saved tasks may have been checked against the timeline only.
-  const done = progress(work, !issue.demo && !issue.prCheck ? [] : note?.verified ?? [])
+  const done = progress(work, !issue.demo && (!issue.prCheck || issue.pending) ? [] : note?.verified ?? [])
   const ready = done.slice(0, 4).every(Boolean)
   function patch(change: Partial<Work>) {
     update({ work: { ...change, touched: new Date().toISOString() } })
@@ -172,7 +172,7 @@ export function Records({ notes, open, remove, exit }: RecordsProps) {
                   <button onClick={() => open(i)}>{i.title}</button>
                   <p>
                     {repoName(i)} #{i.number} {i.demo ? ' · 演示' : ''} ·{' '}
-                    {w.touched && new Date(w.touched).toLocaleString('zh-CN')}
+                    {w.archived && '已归档 · '}{w.touched && new Date(w.touched).toLocaleString('zh-CN')}
                   </p>
                 </div>
                 <div className="rec-progress">

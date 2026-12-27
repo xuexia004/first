@@ -1,10 +1,10 @@
 import type { Work } from './workflow'
 import { useEffect, useState } from 'react'
 import type { Issue } from './types'
-import { category, prStatus, scoreParts } from './recommend'
+import { category, prStatus, scoreParts, type MatchProfile } from './recommend'
 
 export type Status = ReturnType<typeof category>
-export type View = 'discover' | 'saved' | 'drafts' | 'records'
+export type View = 'progress' | 'space' | 'discover' | 'saved' | 'drafts' | 'records'
 export type Scan = {
   repo: string
   issues: Issue[]
@@ -32,8 +32,8 @@ export const repoName = (i: Issue) => {
   if (!i.demo) return i.repo
   return i.repo.endsWith('/python-sdk') ? 'MCP Python SDK' : 'τ-Bench'
 }
-export const score = (i: Issue, skills: string[]) =>
-  scoreParts(i, skills).reduce((sum, part) => sum + part.points, 0)
+export const score = (i: Issue, skills: string[], profile?: MatchProfile) =>
+  scoreParts(i, skills, profile).reduce((sum, part) => sum + part.points, 0)
 export const defaultSkills = ['Python', 'TypeScript', '文档']
 
 export function assignees(i: Issue) {

@@ -1,0 +1,136 @@
+.picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 6px;
+  border-radius: 9px;
+  white-space: nowrap;
+  transition: background-color 130ms, border-color 130ms, color 130ms;
+}
+.picker-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.picker-arrow { margin-left: auto; transition: transform 130ms ease; }
+.picker.picker-compact {
+  padding: 6px 8px;
+  border-radius: 9px;
+  margin-inline: -5px;
+}
+.picker-compact:has(> svg:first-child) { flex-shrink: 0; }
+.picker-field,
+.picker-inline {
+  background: #fff;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 450;
+}
+.picker-field { display: flex; margin-top: 8px; padding: 10px 13px; width: 100%; }
+.picker-inline { padding: 6px 10px; }
+.picker:has(:disabled) { opacity: .55; }
+.picker:not(:has(:disabled)):hover,
+.picker:has([aria-expanded="true"]) {
+  color: var(--accent);
+  background: #fff6ee;
+  border-color: #e2b695;
+}
+.picker:has(:open) { background: #fff1e4; color: var(--accent); border-color: #e2b695; }
+.picker:not(:has(:disabled)):active { background: #fbe6d3; }
+.picker:has([aria-expanded="true"]) .picker-arrow { transform: rotate(180deg); }
+.picker:has(:open) .picker-arrow { transform: rotate(180deg); }
+.picker.select:focus-within { outline: none; }
+.picker.picker:has(:focus-visible) { outline: 2px solid #d57242; outline-offset: 2px; }
+
+/* Overlay the entire trigger. The selected text remains ellipsized even with a long repo name. */
+.picker.picker .picker-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.picker .picker-input:disabled { cursor: not-allowed; }
+
+.picker-panel {
+  position: fixed;
+  z-index: 100;
+  width: max-content;
+  max-width: min(380px, calc(100vw - 16px));
+  padding: 5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #dac8b6 transparent;
+  scrollbar-width: thin;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 480;
+  color: var(--ink);
+  background: #fffefa;
+  border: 1px solid #e7d9cd;
+  border-radius: 13px;
+  box-shadow: 0 12px 32px #5933101a, 0 2px 6px #5933100a;
+}
+/* Keep this selector separate. Engines without ::picker drop the whole selector list. */
+@supports (appearance: base-select) {
+  .picker-input,
+  .picker-input::picker(select) { appearance: base-select; }
+  .picker-input::picker(select) {
+    min-width: max(164px, anchor-size(width));
+    max-width: min(380px, calc(100vw - 16px));
+    max-height: min(314px, 45vh);
+    margin-block: 6px;
+    padding: 5px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-color: #dac8b6 transparent;
+    scrollbar-width: thin;
+    font-size: 14px;
+    line-height: 1.5;
+    font-weight: 480;
+    color: var(--ink);
+    background: #fffefa;
+    border: 1px solid #e7d9cd;
+    border-radius: 13px;
+    box-shadow: 0 12px 32px #5933101a, 0 2px 6px #5933100a;
+  }
+}
+.picker-panel [role=option],
+.picker-input option {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  color: #51463e;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  outline: none;
+}
+.picker-panel [aria-selected=true],
+.picker-input option:checked {
+  color: var(--accent-dark);
+  font-weight: 650;
+  background: #ffefdf;
+}
+.picker-input option::checkmark { order: 1; margin-left: auto; color: var(--accent); }
+.picker-panel svg { margin-left: auto; color: var(--accent); }
+.picker-panel :is([data-active=true], [role=option]:hover),
+.picker-input option:is(:hover,:focus-visible) {
+  color: var(--accent-dark);
+  background: #fff5eb;
+}
+.picker-input option:focus-visible,
+.picker-panel [data-active=true] { box-shadow: inset 0 0 0 1px #e9b892; }
+.picker-input option:active,
+.picker-panel [role=option]:active { background: #f9dfc7; }
+@media (prefers-reduced-motion: reduce) {
+  .picker, .picker-arrow { transition: none; }
+}

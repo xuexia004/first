@@ -21,6 +21,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { Issue } from './types'
+import { Select } from './SelectMenu'
 import { issueId, repoName, score, useLocal, type Note } from './model'
 import { api, stages } from './workflow'
 import { scoreParts } from './recommend'
@@ -124,7 +125,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
   }, [])
   useEffect(() => {
     function escape(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) close()
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) close()
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
@@ -192,7 +193,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
                 i.repo,
                 i.number,
                 i.title,
-                score(i, skills),
+                score(i, skills, focus.profile),
                 i.pending ? '待核实' : '已有快照',
               ])
               const recent = picked
@@ -323,21 +324,12 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
       <div className="pi-content" ref={scroll} aria-live="polite">
         {!turns.length && !busy ? (
           <div className="pi-intro">
-            <div className="pi-emblem">
-              <div className="pi-orb">
-                <Sparkles size={29} />
-              </div>
-            </div>
-            <h3>{focus.workspace ? '这一步需要什么帮助？' : '想从哪个任务开始？'}</h3>
-            <p>
-              {focus.workspace
-                ? '我可以调查源码、检查补丁并起草 PR。'
-                : '我会按你的偏好找 Issue，也能陪你完成一次贡献。'}
-            </p>
+            <h3>快捷操作</h3>
             {actions(false)}
-            <button className="pi-profile" onClick={preferences}>
+            <button className="pi-profile" onClick={preferences} title="设置推荐偏好">
               <Settings2 size={15} />
-              {skills.join(' · ') || '设置推荐偏好'}
+              <span>{skills.slice(0, 3).join(' · ') || '设置推荐偏好'}</span>
+              {skills.length > 3 && '+' + (skills.length - 3)}
             </button>
           </div>
         ) : (
@@ -373,11 +365,11 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
           <button className="pi-issue" key={issueId(i)} onClick={() => open(i)}>
             <span>
               {repoName(i)} #{i.number}
-              <strong>{score(i, skills)} 分</strong>
+              <strong>{score(i, skills, focus.profile)} 分</strong>
             </span>
             <b>{i.title}</b>
             <small>
-              {scoreParts(i, skills)
+              {scoreParts(i, skills, focus.profile)
                 .filter((p) => p.points)
                 .map((p) => p.label)
                 .join(' · ') || '未匹配偏好'}
@@ -441,7 +433,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
         {!!turns.length && actions(true)}
         {showInfo && (
           <div className="pi-info">
-            使用开源 Pi Agent Core。快捷任务由规则匹配，无需模型。
+            快捷任务由规则匹配，无需模型。
             {showcase
               ? '演示数据和所有工具均在浏览器内运行。'
               : model
@@ -472,18 +464,16 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
           />
           <div className="pi-controls">
             {model ? (
-              <select
-                aria-label="助手模式"
+              <Select
+                label="助手模式"
                 disabled={!!busy}
                 value={useModel ? 'model' : 'guided'}
-                onChange={(e) => {
-                  setUseModel(e.target.value === 'model')
-                  setShowInfo(e.target.value === 'model')
+                onChange={(mode) => {
+                  setUseModel(mode === 'model')
+                  setShowInfo(mode === 'model')
                 }}
-              >
-                <option value="guided">快捷任务</option>
-                <option value="model">{model}</option>
-              </select>
+                options={[['guided', '快捷任务'], ['model', model]]}
+              />
             ) : (
               <button type="button" onClick={() => setShowInfo(!showInfo)}>
                 快捷任务 <ChevronDown size={13} />
@@ -505,7 +495,6 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
             )}
           </div>
         </form>
-        <div className="pi-foot">Pi Agent Core · 写入前由你确认</div>
       </div>
     </aside>
   )

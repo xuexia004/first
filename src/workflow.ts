@@ -15,6 +15,9 @@ export type Check = {
   result?: Run
 }
 export type Work = {
+  archived?: boolean
+  via?: 'feed' | 'search' | 'scan' | 'demo'
+  startedAt?: string
   step?: Stage
   touched?: string
   branch?: string

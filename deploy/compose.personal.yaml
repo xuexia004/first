@@ -1,0 +1,11 @@
+# Only for a personal HTTPS site with upstream owner authentication.
+# Never enable this bootstrap route on a public or shared site.
+services:
+  web:
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN:?Set the exact private HTTPS origin}
+      GITHUB_APP_SETUP_DIR: /var/lib/contriblens/identity
+    volumes:
+      - github_identity:/var/lib/contriblens/identity
+volumes:
+  github_identity:

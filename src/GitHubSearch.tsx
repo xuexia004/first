@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CircleAlert, LoaderCircle, Search, Sparkles } from 'lucide-react'
-import { Dialog } from './Controls'
+import { Dialog, Select } from './Controls'
 import {
   directions,
   joinQuery,
@@ -105,27 +105,30 @@ export function GitHubSearch({ skills, initial, close, onResult }: SearchProps) 
           <div className="query-grid">
             <label className="field">
               项目语言
-              <select
+              <Select
+                variant="field"
+                label="项目语言"
                 value={typedLanguage ? '' : form.lang}
                 disabled={typedLanguage}
-                onChange={(e) => update({ lang: e.target.value })}
-              >
-                <option value="">{typedLanguage ? '按输入的语法筛选' : '不限语言'}</option>
-                {languages.map((name) => (
-                  <option key={name}>{name}</option>
-                ))}
-              </select>
+                onChange={lang => update({ lang })}
+                options={[
+                  ['', typedLanguage ? '按输入的语法筛选' : '不限语言'],
+                  ...languages.map((lang): [string, string] => [lang, lang]),
+                ]}
+              />
             </label>
             <label className="field">
               贡献方向
-              <select value={form.task} onChange={(e) => update({ task: e.target.value })}>
-                <option value="">不限方向</option>
-                {directions.map(([name, label]) => (
-                  <option key={label} value={label}>
-                    {name} · {label}
-                  </option>
-                ))}
-              </select>
+              <Select
+                variant="field"
+                label="贡献方向"
+                value={form.task}
+                onChange={task => update({ task })}
+                options={[
+                  ['', '不限方向'],
+                  ...directions.map(([name, tag]): [string, string] => [tag, name + ' · ' + tag]),
+                ]}
+              />
             </label>
             <label className="check">
               <input

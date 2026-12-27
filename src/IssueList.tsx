@@ -1,3 +1,6 @@
+import { Repository } from './Repository'
+import { dateText } from './discovery'
+import type { MatchProfile } from './recommend'
 import { stages } from './workflow'
 import { useRef, type KeyboardEvent } from 'react'
 import {
@@ -23,7 +26,7 @@ import { assignees, excerpt, issueId, pullRequests, repoName, score, statuses, t
 import { category, prStatus, scoreParts } from './recommend'
 import type { Issue } from './types'
 
-export const pageSize = 7
+export const pageSize = 8
 
 export function SaveButton({ saved, onClick }: { saved: boolean; onClick: () => void }) {
   const name = saved ? '取消收藏' : '收藏 Issue'
@@ -56,14 +59,7 @@ function ScoreRing({ n }: { n: number }) {
     <span className="score-ring" title={`推荐分 ${n} / 100`}>
       <svg viewBox="0 0 42 42" aria-hidden="true">
         <circle cx="21" cy="21" r="18" stroke="#efebe5" />
-        <circle
-          cx="21"
-          cy="21"
-          r="18"
-          pathLength="100"
-          stroke="currentColor"
-          strokeDasharray={n + ' 100'}
-        />
+        <circle cx="21" cy="21" r="18" pathLength="100" stroke="currentColor" strokeDasharray={n + ' 100'} />
       </svg>
       {n}
     </span>
@@ -71,6 +67,8 @@ function ScoreRing({ n }: { n: number }) {
 }
 
 type ListProps = {
+  profile: MatchProfile
+  mixed: boolean
   items: Issue[]
   notes: Record<string, Note>
   skills: string[]
@@ -88,6 +86,8 @@ type ListProps = {
   drafts: boolean
 }
 export function IssueList({
+  profile,
+  mixed,
   items,
   notes,
   skills,
@@ -143,6 +143,7 @@ export function IssueList({
           onChange={setSort}
           icon={<ArrowDownWideNarrow size={16} />}
           options={[
+            ...(mixed ? [['mixed', '综合推荐'] as [string, string]] : []),
             ['rank', '推荐分'],
             ['recent', '最近更新'],
             ['comments', '评论数'],
@@ -169,16 +170,25 @@ export function IssueList({
                     </span>
                     <span>#{issue.number}</span>
                     {issue.demo && items.some((i) => !i.demo) && <span>演示</span>}
+                    {issue.language && <span className="list-language">{issue.language}</span>}
                     {issue.labels.slice(0, 2).map((l) => (
                       <Tag key={l} label={l} />
                     ))}
                   </span>
                 </span>
+                <span className="issue-updated" title={dateText(issue.updatedAt)}>
+                  {issue.demo
+                    ? ''
+                    : new Date(issue.updatedAt).toLocaleDateString('zh-CN', {
+                        month: 'short',
+                        day: 'numeric',
+                      })}
+                </span>
                 <span className="comments">
                   <MessageSquare size={14} />
                   {issue.comments}
                 </span>
-                <ScoreRing n={score(issue, skills)} />
+                <ScoreRing n={score(issue, skills, profile)} />
               </button>
               <SaveButton saved={!!notes[id]?.saved} onClick={() => save(issue)} />
             </div>
@@ -248,6 +258,8 @@ export function SourceLink({ issue }: { issue: Issue }) {
 }
 
 export function IssueDetail({
+  profile,
+  inProgress,
   issue,
   skills,
   review,
@@ -255,6 +267,8 @@ export function IssueDetail({
   resume,
   drafts,
 }: {
+  profile: MatchProfile
+  inProgress: boolean
   issue: Issue
   skills: string[]
   review: () => void
@@ -262,7 +276,7 @@ export function IssueDetail({
   resume?: number
   drafts: boolean
 }) {
-  const parts = scoreParts(issue, skills)
+  const parts = scoreParts(issue, skills, profile)
   const prs = prStatus(issue)
   return (
     <article className="card detail" aria-label="Issue 详情">
@@ -272,18 +286,18 @@ export function IssueDetail({
         </span>
         <SourceLink issue={issue} />
       </div>
-      <h2>{issue.title}</h2>
-      <div className="repo-ref">
-        <Github size={16} />
-        {repoName(issue)} <span>#{issue.number}</span>
+      <h2 title={issue.title}>{issue.title}</h2>
+      <div className="issue-stamp">
+        #{issue.number} · {issue.comments} 条评论 · 更新于 {dateText(issue.updatedAt)}
       </div>
+      <Repository issue={issue} />
       <p className="summary">{excerpt(issue)}</p>
       <div className="analysis">
         <div className="section-heading">
           <Sparkles size={18} />
           <h3>推荐依据</h3>
           <span className="total">
-            <b>{score(issue, skills)}</b> / 100
+            <b>{score(issue, skills, profile)}</b> / 100
           </span>
         </div>
         <div className="meter">
@@ -294,7 +308,7 @@ export function IssueDetail({
         </div>
         <ul>
           {parts.map((p, k) => (
-            <li key={k}>
+            <li key={k} title={p.hint}>
               <i className={'part' + k} />
               <span>{p.label}</span>
               <strong>+{p.points}</strong>
@@ -324,13 +338,15 @@ export function IssueDetail({
       <button className="btn primary wide" disabled={opening} onClick={review}>
         {opening
           ? '正在核实 GitHub 记录…'
-          : issue.pending
-            ? '核实并进入工作区'
-            : drafts
-              ? '继续编辑草稿'
-              : resume
-                ? '继续 · ' + stages[resume]
-                : '进入贡献工作区'}
+          : inProgress && !drafts
+            ? '继续处理 · ' + stages[resume ?? 0]
+            : issue.pending
+              ? '核实并进入工作区'
+              : drafts
+                ? '继续编辑草稿'
+                : resume
+                  ? '继续 · ' + stages[resume]
+                  : '进入贡献工作区'}
         <ArrowRight />
       </button>
     </article>

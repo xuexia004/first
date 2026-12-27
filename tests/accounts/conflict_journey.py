@@ -5,7 +5,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
-from journey import account, button, draft, login, open_issue, records, resume, stored, sync
+from journey import account, button, draft, login, open_issue, records, resume, space, start, stored
 from run_journey import running
 
 
@@ -17,14 +17,14 @@ def exercise(browser, url, output: Path):
         page.set_default_timeout(15000)
         page.on("pageerror", lambda error: errors.append(str(error)))
     try:
-        first.goto(url)
+        start(first, url)
         first_token = login(first, url, "Alice")
         open_issue(first, 218)
         baseline = "Let's document the default read timeout."
         draft(first, baseline)
         stored(first, url, first_token, wait_for=baseline)
 
-        second.goto(url)
+        start(second, url)
         second_token = login(second, url, "Alice")
         resume(second, 218)
         expect(second.locator(".draft-body")).to_have_text(baseline)
@@ -59,19 +59,20 @@ def exercise(browser, url, output: Path):
             assert rejected not in json.dumps(rows)
 
         # Wait for consent before replacing the original device's active editor.
-        sync(first)
-        expect(button(first, "载入最新版本")).to_be_visible()
+        first.bring_to_front()
+        first.evaluate("window.dispatchEvent(new Event('focus'))")
+        expect(button(first, "载入最新版本")).to_be_visible(timeout=15000)
         expect(first.locator(".draft-body")).to_have_text(remote)
         button(first, "载入最新版本").click()
         expect(first.locator(".draft-body")).to_have_text(kept)
 
         # Force a real 401 without mocking sync responses or changing server time.
         second.bring_to_front()
-        account(second).click()
+        panel = space(second, "账户与同步")
         second.context.clear_cookies()
         with second.expect_response(lambda r: r.url == url + "/api/sync" and r.status == 401):
-            button(second.get_by_role("dialog"), "立即同步").click()
-        expect(button(second, "GitHub 登录")).to_be_visible()
+            button(panel, "立即同步").click()
+        expect(account(second)).to_contain_text("游客模式")
         records(second, 0)
         second.screenshot(path=output / "expired-session.png", full_page=True)
         login(second, url, "Bob")

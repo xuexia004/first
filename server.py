@@ -4,6 +4,7 @@ import argparse
 import json
 import mimetypes
 import re
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -55,7 +56,7 @@ class GitHub:
             headers={
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
-                "User-Agent": "ContribLens/0.3",
+                "User-Agent": "ContribLens/0.4",
             },
         )
         try:
@@ -310,23 +311,30 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self.send_json(400, {"error": str(exc)})
             return
-        if request.path in ("/api/search", "/api/evidence"):
-            from github_search import evidence, search
+        if request.path in ("/api/search", "/api/evidence", "/api/discover", "/api/repository", "/api/issue-status"):
             if self.command != "GET":
                 self.send_json(405, {"error": "仅支持 GET 请求。"})
                 return
-            searching = request.path == "/api/search"
+            # Import after startup: both modules use the GitHub client in this file.
+            from backend import discovery
+            from github_search import evidence, search
+            action, required, optional = {
+                "/api/search": (lambda q: search(q), {"q"}, set()),
+                "/api/evidence": (evidence, {"repo", "number"}, set()),
+                "/api/discover": (discovery.discover, set(), {"language"}),
+                "/api/repository": (discovery.repository, {"repo"}, set()),
+                "/api/issue-status": (discovery.issue_status, {"repo", "number"}, {"page"}),
+            }[request.path]
             params = parse_qs(request.query, keep_blank_values=True)
-            keys = {"q"} if searching else {"repo", "number"}
-            if params.keys() != keys or any(len(values) != 1 for values in params.values()):
-                self.send_json(400, {"error": "请检查搜索词、仓库名和 Issue 编号。"})
+            if not required <= params.keys() <= required | optional or any(len(v) != 1 for v in params.values()):
+                self.send_json(400, {"error": "查询参数缺失、重复或不受支持。"})
                 return
-            slot = SCAN_SLOT if searching else READ_SLOTS
+            slot = SCAN_SLOT if request.path == "/api/search" else READ_SLOTS
             if not slot.acquire(blocking=False):
                 self.send_json(429, {"error": "正在查询 GitHub，请稍后重试。"})
                 return
             try:
-                result = search(params["q"][0]) if searching else evidence(params["repo"][0], params["number"][0])
+                result = action(**{key: values[0] for key, values in params.items()})
             except ScanError as exc:
                 status, result = exc.status, {"error": str(exc)}
             else:
@@ -401,4 +409,6 @@ def main():
 
 
 if __name__ == "__main__":
+    # Share one client, exception type and set of request slots with lazy imports.
+    sys.modules.setdefault("server", sys.modules[__name__])
     main()

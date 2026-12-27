@@ -13,6 +13,7 @@ import assistant_local
 import github_search
 import lab
 import server
+from backend import discovery
 from backend.accounts import install_accounts
 from investigation import ScanError
 
@@ -77,7 +78,7 @@ def create_app():
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "version": "0.3.0"}
+        return {"status": "ok", "version": "0.4.0"}
 
     @app.get("/api/assistant")
     def capabilities():
@@ -103,6 +104,22 @@ def create_app():
                 raise ScanError(400, str(exc)) from exc
             except Exception as exc:
                 raise ScanError(500, "任务执行失败，请检查本地服务配置。") from exc
+
+    @app.get("/api/discover")
+    @app.get("/api/repository")
+    @app.get("/api/issue-status")
+    def explore(request: Request):
+        path = request.scope["route"].path
+        action, required, optional = {
+            "/api/discover": (discovery.discover, set(), {"language"}),
+            "/api/repository": (discovery.repository, {"repo"}, set()),
+            "/api/issue-status": (discovery.issue_status, {"repo", "number"}, {"page"}),
+        }[path]
+        params = request.query_params
+        if not required <= set(params) <= required | optional or len(params.multi_items()) != len(params):
+            raise ScanError(400, "查询参数缺失、重复或不受支持。")
+        with capacity(server.READ_SLOTS):
+            return action(**params)
 
     @app.get("/api/scan")
     @app.get("/api/search")

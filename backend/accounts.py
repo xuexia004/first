@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
+from .github_setup import Registration
 from .models import BrowserSession, LoginAttempt, User, database_url
 from .projection import Change
 from .sync import apply_change, snapshot
@@ -107,16 +108,30 @@ def install_accounts(app: FastAPI):
     settings = [os.getenv(name, "").strip() for name in (
         "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "APP_ORIGIN", "DATABASE_URL"
     )]
-    provider = engine = None
-    if all(settings):
-        provider = GitHub(settings[0], settings[1], _configured_origin(settings[2]))
+    provider = engine = registration = None
+    directory = os.getenv("GITHUB_APP_SETUP_DIR", "").strip()
+    if all(settings) or (directory and all(settings[2:]) and not any(settings[:2])):
+        origin = _configured_origin(settings[2])
+
+        def activate(credentials):
+            nonlocal provider
+            if credentials:
+                provider = GitHub(*credentials, origin)
+
+        if all(settings):
+            activate(settings[:2])
+        else:
+            registration = Registration(directory, origin)
+            activate(registration.credentials())
         engine = create_engine(
             database_url(), pool_pre_ping=True, hide_parameters=True,
             connect_args={"connect_timeout": 5}, pool_timeout=5,
         )
     app.state.account_engine = engine
 
-    secure = bool(provider and provider.origin.startswith("https://"))
+    if registration:
+        registration.mount(app, engine, activate)
+    secure = bool(registration or (provider and provider.origin.startswith("https://")))
     cookie_base = ("__Host-" if secure else "") + "contriblens_"
     cookie_args = dict(httponly=True, secure=secure, samesite="lax", path="/")
     session_cookie, oauth_cookie = cookie_base + "session", cookie_base + "oauth"
@@ -185,7 +200,8 @@ def install_accounts(app: FastAPI):
     def authorized(request: Request, operation: Literal["session", "snapshot", "logout", "change"],
                    body: bytearray | None = None):
         raw = request.cookies.get(session_cookie, "")
-        guest = _json({"configured": provider is not None, "user": None})
+        guest = _json({"configured": provider is not None, "user": None,
+                       **({"setup": True} if registration and not provider else {})})
         denied = guest if operation == "session" else _error(401, "登录已失效，请重新登录。")
         if not engine or not TOKEN.fullmatch(raw):
             return denied

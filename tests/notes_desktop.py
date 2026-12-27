@@ -14,9 +14,9 @@ def button(page, name):
     return page.get_by_role("button", name=name, exact=True)
 
 
-def edit(page, number):
+def edit(page, number, *, resume=False):
     page.get_by_label("搜索 Issue", exact=True).fill(f"#{number}")
-    button(page, "进入贡献工作区").click()
+    button(page, "继续处理 · 核对与沟通" if resume else "进入贡献工作区").click()
     button(page, "编辑").click()
     return page.get_by_label("编辑英文草稿")
 
@@ -40,7 +40,7 @@ def exercise(ctx, url):
     # Open both editors before changing either one. Never replace the textarea
     # contents during typing, even if the other tab has a newer draft.
     b.goto(url)
-    field_b = edit(b, 218)
+    field_b = edit(b, 218, resume=True)
     button(a, "编辑").click()
     field_a = a.get_by_label("编辑英文草稿")
     field_a.fill("Newer A")
@@ -108,7 +108,7 @@ if __name__ == "__main__":
             context = browser.new_context(viewport={"width": 1280, "height": 800})
             context.set_default_timeout(6000)
             context.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url + "/") else r.abort())
-            exercise(context, url)
+            exercise(context, url + "/?demo=1")
             print("Cross-tab drafts passed")
         finally:
             browser.close()

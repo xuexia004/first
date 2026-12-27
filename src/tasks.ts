@@ -1,7 +1,7 @@
 import type { Issue } from './types'
 import type { Note } from './model'
 import { assignees, pullRequests, score, excerpt } from './model'
-import { category, prStatus, scoreParts, draftText } from './recommend'
+import { category, prStatus, scoreParts, draftText, type MatchProfile } from './recommend'
 import { searchIssues, issueQuery, personalQuery, type SearchResult } from './search'
 import {
   api,
@@ -21,6 +21,7 @@ import {
 import type { Task, Planner } from './pi'
 
 export type Focus = {
+  profile?: MatchProfile
   issue?: Issue
   note?: Note
   skills: string[]
@@ -49,9 +50,9 @@ export function requestEvidence(i: Issue, signal?: AbortSignal) {
   )
 }
 
-function reasons(i: Issue, skills: string[]) {
+function reasons(i: Issue, skills: string[], profile?: MatchProfile) {
   return (
-    scoreParts(i, skills)
+    scoreParts(i, skills, profile)
       .filter((p) => p.points)
       .map((p) => p.label)
       .join('、') || '没有匹配的偏好标签'
@@ -146,7 +147,7 @@ export function contributionTools(
         const status = prStatus(i)
         return !i.assignees.length && (status === 'clear' || status === 'pending')
       })
-      .sort((a, b) => score(b, skills) - score(a, skills))
+      .sort((a, b) => score(b, skills, focus.profile) - score(a, skills, focus.profile))
     findings.ranked = options.slice(0, 3)
     if (!options.length) return '当前没有可推荐的候选项。可尝试放宽搜索条件或更换贡献方向。'
     return (
@@ -211,7 +212,7 @@ export function contributionTools(
       findings.next = 0
       return [
         caution,
-        score(i, skills) + ' 分 · ' + reasons(i, skills),
+        score(i, skills, focus.profile) + ' 分 · ' + reasons(i, skills, focus.profile),
         excerpt(i).slice(0, 220),
         ...(criteria.length ? ['验收条件', ...criteria.map((c) => '• ' + c)] : []),
         '负责人 · ' + assignees(i) + '\n关联 PR · ' + pullRequests(i),

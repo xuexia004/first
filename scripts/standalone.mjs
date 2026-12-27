@@ -1,5 +1,6 @@
 // Also usable under file:// and on subpaths. Ship only this HTML, never the full server.
 import { readFileSync, writeFileSync } from 'node:fs'
+import { markdownLicenses } from './markdown-licenses.mjs'
 const read = (name) => readFileSync(name, 'utf8')
 const libs = ['partial-json', 'react', 'react-dom', 'scheduler', 'lucide-react',
   '@fontsource-variable/newsreader', '@fontsource-variable/dm-sans']
@@ -7,6 +8,7 @@ const notices = [
   read('licenses/pi-MIT.txt'),
   read('node_modules/@earendil-works/pi-schema/THIRD_PARTY_NOTICES/typebox-LICENSE'),
   ...libs.map((lib) => lib + '\n' + read('node_modules/' + lib + '/LICENSE')),
+  ...markdownLicenses(),
 ].join('\n\n').replaceAll('--', '—')
 const inline = (file) => 'data:image/svg+xml;base64,' + readFileSync('public/' + file).toString('base64')
 const output = 'showcase/index.html'

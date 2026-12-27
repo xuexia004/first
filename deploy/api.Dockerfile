@@ -9,6 +9,7 @@ COPY --chown=10001:10001 alembic.ini server.py assistant_local.py github_search.
 COPY --chown=10001:10001 backend/ backend/
 COPY --chown=10001:10001 deploy/bootstrap.py deploy/
 COPY --chown=10001:10001 dist/ dist/
+RUN mkdir -p /var/lib/contriblens/identity && chmod 700 /var/lib/contriblens/identity && chown 10001:10001 /var/lib/contriblens/identity
 USER 10001:10001
 EXPOSE 3000
 CMD ["python", "-m", "backend.app", "--host", "0.0.0.0"]

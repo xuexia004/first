@@ -279,47 +279,11 @@ body:has(.pi-shell) .global {
   scrollbar-color: #e4d7c9 transparent;
   overflow-wrap: anywhere;
 }
-.pi-intro {
-  text-align: center;
-  padding-top: clamp(16px, 5vh, 80px);
-}
-.pi-emblem {
-  position: relative;
-  margin: 0 auto 17px;
-  height: 78px;
-  width: 78px;
-  border-radius: 50%;
-  background: #fff1df;
-  display: grid;
-  place-items: center;
-  border: 1px solid #f7dcc5;
-  box-shadow: 0 0 0 7px #fff5ec99;
-}
-.pi-emblem::after {
-  content: '';
-  position: absolute;
-  inset: 12px -6px;
-  border: 1px solid #db9b6d94;
-  transform: rotate(-32deg);
-  border-radius: 50%;
-}
-.pi-emblem .pi-orb {
-  width: 55px;
-  z-index: 1;
-  box-shadow:
-    inset 0 0 6px #f7622530,
-    0 5px 13px #cf431b42;
-}
 .pi-intro h3 {
-  font-size: 21px;
-  letter-spacing: -0.5px;
-}
-.pi-intro p {
-  font-size: 13px;
   color: var(--muted);
-  margin: 7px auto 22px;
-  max-width: 245px;
-  line-height: 1.7;
+  font-size: 13px;
+  font-weight: 650;
+  margin: 22px 0 10px;
 }
 .pi-choices {
   display: grid;
@@ -354,10 +318,15 @@ body:has(.pi-shell) .global {
 .pi-profile {
   gap: 7px;
   color: var(--muted);
+  max-width: 100%;
   margin: 16px auto 0;
   font-size: 12.5px;
   justify-content: center;
-  overflow-wrap: anywhere;
+}
+.pi-profile span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .pi-profile:hover,
 .pi-controls button:hover {
@@ -471,7 +440,7 @@ body:has(.pi-shell) .global {
   margin-top: 12px;
 }
 .pi-base {
-  padding: 9px 16px 10px;
+  padding: 10px 16px 16px;
   border-top: 1px solid #f5eee7;
 }
 .pi-quick {
@@ -523,10 +492,10 @@ body:has(.pi-shell) .global {
 .pi-controls button {
   gap: 4px;
 }
-.pi-controls select {
+.pi-controls .picker {
   max-width: 68%;
-  background: none;
-  border: 0;
+  font-size: inherit;
+  color: inherit;
 }
 .pi-controls .pi-send {
   width: 32px;
@@ -541,12 +510,6 @@ body:has(.pi-shell) .global {
   background: var(--accent-dark);
   color: white;
 }
-.pi-foot {
-  color: #8a7c6d;
-  font-size: 11px;
-  text-align: center;
-  margin-top: 8px;
-}
 .pi-info {
   font-size: 12px;
   color: #755a45;
@@ -556,24 +519,6 @@ body:has(.pi-shell) .global {
   margin-bottom: 7px;
 }
 @media (max-height: 840px) {
-  .pi-intro {
-    padding-top: 18px;
-  }
-  .pi-emblem {
-    height: 56px;
-    width: 56px;
-    margin-bottom: 11px;
-  }
-  .pi-emblem .pi-orb {
-    width: 42px;
-  }
-  .pi-emblem svg {
-    width: 23px;
-  }
-  .pi-intro p {
-    margin: 4px auto 12px;
-    max-width: none;
-  }
   .pi-choices button {
     padding: 10px 14px;
   }

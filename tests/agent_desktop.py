@@ -4,7 +4,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 import sys
 from threading import Thread
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -34,7 +34,7 @@ def open_demo(page, number):
 
 
 def demo(page, url):
-    page.goto(url)
+    page.goto(url + "/?demo=1")
     aside = open_demo(page, 218)
     aside.get_by_role("button", name="演练修复与验证").click()
     expect(aside).to_contain_text("DemoClient(timeout=60)")
@@ -65,7 +65,7 @@ def demo(page, url):
     expect(page.locator("main .result")).to_have_text("已通过")
     panel(page)
     expect(message).to_be_visible()
-    page.goto(url)
+    page.goto(url + "/?demo=1")
     open_demo(page, 164)
     expect(message).to_have_count(0)
     expect(page.locator(".flow-footer")).to_contain_text("0 / 4")
@@ -83,7 +83,7 @@ def local_model(page, url):
 
     page.route("**/api/assistant", lambda route: route.fulfill(json={"model": "test-model"}))
     page.route("**/api/agent", chat)
-    page.goto(url)
+    page.goto(url + "/?demo=1")
     aside = open_demo(page, 218)
     aside.locator('[aria-label="助手模式"]').select_option("model")
     ask(aside, "请结合当前 Issue 的具体内容，概括它适合我吗？")
@@ -93,6 +93,25 @@ def local_model(page, url):
     assert len(second["messages"]) > len(first["messages"])
     assert second["messages"][-1]["content"].strip()
     expect(page.locator(".progress")).to_contain_text("0 / 3")
+
+
+def mock_public_info(page, url, repo, issue):
+    # Intercept just the public repository and timeline for this issue.
+    name = quote(repo, safe="")
+    page.route(url + "/api/repository?repo=" + name, lambda route: route.fulfill(json={
+        "repo": repo, "description": "Offline test repository", "language": "Python",
+        "url": "https://github.com/" + repo, "stars": 5, "forks": 2, "openIssues": 1,
+        "updatedAt": "2026-01-01T00:00:00Z", "license": "MIT", "topics": [],
+        "archived": False, "defaultBranch": "main",
+    }))
+    number = issue["number"]
+    timeline = f"{url}/api/issue-status?repo={name}&number={number}&page=1"
+    page.route(timeline, lambda route: route.fulfill(json={
+        "repo": repo, "number": number, "title": issue["title"], "body": issue["body"],
+        "url": f"https://github.com/{repo}/issues/{number}", "state": "open", "author": "test-author",
+        "createdAt": "2025-11-10T00:00:00Z", "updatedAt": issue.get("updatedAt") or issue["updated_at"],
+        "comments": 0, "labels": issue["labels"], "assignees": [], "events": [], "page": 1, "hasNext": False,
+    }))
 
 
 def search(page, url):
@@ -112,8 +131,9 @@ def search(page, url):
         route.fulfill(json={"query": query, "issues": [issue], "scannedAt": timestamp,
                             "total": 1, "incomplete": False})
 
+    mock_public_info(page, url, issue["repo"], issue)
     page.route("**/api/search?*", results)
-    page.goto(url)
+    page.goto(url + "/?demo=1")
     aside = panel(page)
     ask(aside, "帮我搜索 Python 文档 Issue")
     expect(aside).to_contain_text(title)
@@ -121,11 +141,15 @@ def search(page, url):
     aside.get_by_role("button", name="查看全部结果").click()
     expect(page.locator("main .issue")).to_contain_text(title)
     expect(page.locator(".work-check")).to_contain_text("待核实")
+    expect(page.locator(".repo-preview")).to_contain_text("MIT")
     # Changes from GitHub between search and selection must reach both surfaces.
     verified = {**issue, "prCheck": {"timeline": "complete", "open": "complete"}, "pending": False, "assignees": ["alice"], "prs": [], "discussion": []}
     page.route("**/api/evidence?*", lambda route: route.fulfill(json=verified))
     page.get_by_role("button", name="核实并进入工作区").click()
     expect(page.locator(".evidence")).to_contain_text("@alice")
+    expect(page.locator(".thread-header")).to_contain_text("@test-author")
+    expect(page.locator(".repo-full").get_by_role("link", name="README")).to_have_attribute(
+        "href", "https://github.com/demo/guide#readme")
     aside = panel(page)
     ask(aside, "起草英文留言")
     expect(aside.locator(".pi-preview")).to_contain_text("duplicating work")
@@ -162,10 +186,11 @@ def check_duplicates(page, url):
             return [{"event": "labeled"}], False
         raise AssertionError(path)
 
+    mock_public_info(page, url, REPO, issue())
     with patch.object(GitHub, "get", side_effect=respond):
         for endpoint in ("search", "evidence"):
             page.route(url + f"/api/{endpoint}?*", lambda route: route.continue_())
-        page.goto(url)
+        page.goto(url + "/?demo=1")
         page.get_by_role("button", name="GitHub 搜索", exact=True).click()
         page.get_by_label("关键词或 GitHub 搜索语法").fill("repo:" + REPO)
         page.get_by_role("button", name="搜索 Issue", exact=True).click()

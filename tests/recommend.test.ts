@@ -44,28 +44,29 @@ test('only explicit discussion signals affect the category', () => {
   assert.equal(category({ ...issue, demo: true, labels: ['discussion'] }), 'discuss')
 })
 
-test('the default profile scores a beginner Python documentation task at 92', () => {
-  const parts = scoreParts(issue)
-  assert.equal(parts.length, 3)
+const now = Date.parse(issue.updatedAt)
+test('the default profile scores a fresh beginner Python documentation task at 85', () => {
+  const parts = scoreParts(issue, undefined, { now })
+  assert.equal(parts.length, 6)
   assert.equal(
     parts.reduce((sum, part) => sum + part.points, 0),
-    92,
+    85,
   )
   assert.deepEqual(
-    scoreParts({ ...issue, title: 'Explain retries', number: 99, assignees: ['dev'] }),
+    scoreParts({ ...issue, title: 'Explain retries', number: 99, assignees: ['dev'] }, undefined, { now }),
     parts,
   )
 })
 
 test('changing skills affects matches without changing the beginner signal', () => {
-  const points = (skills: string[]) => scoreParts(issue, skills).map((part) => part.points)
-  assert.deepEqual(points(['Go']), [0, 12, 30])
-  assert.deepEqual(points([' DOCS ']), [0, 22, 30])
-  assert.deepEqual(points(['python']), [40, 12, 30])
+  const points = (skills: string[]) => scoreParts(issue, skills, { now }).map((part) => part.points)
+  assert.deepEqual(points(['Go']), [0, 7, 16, 10, 0, 10])
+  assert.deepEqual(points([' DOCS ']), [0, 19, 16, 10, 0, 10])
+  assert.deepEqual(points(['python']), [30, 7, 16, 10, 0, 10])
   const tagged = { ...issue, labels: ['language: typescript', 'help wanted'] }
   assert.deepEqual(
-    scoreParts(tagged, ['TypeScript']).map((part) => part.points),
-    [40, 0, 20],
+    scoreParts(tagged, ['TypeScript'], { now }).map((part) => part.points),
+    [30, 0, 12, 8, 0, 10],
   )
 })
 
@@ -73,7 +74,11 @@ test('duplicate aliases and multiple beginner labels cannot inflate the score', 
   const manyLabels = { ...issue, labels: [...issue.labels, 'docs', 'help wanted'] }
   assert.deepEqual(scoreParts(manyLabels), scoreParts(issue))
   const mixed = { ...manyLabels, labels: [...manyLabels.labels, 'test', 'bug'] }
-  const parts = scoreParts(mixed, ['Python', '文档', 'tests', 'bug'])
+  const parts = scoreParts(mixed, ['Python', '文档', 'tests', 'bug'], {
+    now,
+    favorites: new Set([issue.repo]),
+    timeBudget: 'short',
+  })
   assert.equal(
     parts.reduce((sum, part) => sum + part.points, 0),
     100,
@@ -103,7 +108,7 @@ test('pending entries have their own evidence state until the timeline is read',
   assert.equal(category(pending), 'investigate')
   assert.equal(category({ ...pending, assignees: ['dev'] }), 'active')
   assert.equal(category({ ...pending, pending: false }), 'discuss')
-  assert.equal(scoreParts(pending, ['SDK'])[0].points, 24)
+  assert.equal(scoreParts(pending, ['SDK'])[0].points, 18)
   assert.equal(scoreParts(pending, ['Rust'])[0].points, 0)
 })
 
@@ -123,4 +128,24 @@ test('a high match score is separate from linked and similar work', () => {
   }
   assert.equal(prStatus(issue), 'clear')
   assert.equal(prStatus({ ...issue, demo: true, prCheck: undefined }), 'clear')
+})
+
+test('experience, time, recency and repository history affect different signals', () => {
+  const complex = { ...issue, labels: ['advanced', 'bug'] }
+  const a = scoreParts(complex, [], { experience: 'advanced', timeBudget: 'long', now })
+  const b = scoreParts(complex, [], {
+    experience: 'beginner',
+    timeBudget: 'short',
+    now: now + 99 * 86400000,
+    favorites: new Set([issue.repo]),
+  })
+  assert.deepEqual(
+    a.slice(2).map((p) => p.points),
+    [16, 12, 0, 10],
+  )
+  assert.deepEqual(
+    b.slice(2).map((p) => p.points),
+    [2, 0, 10, 1],
+  )
+  assert.equal(scoreParts({ ...issue, demo: true }, [], { now })[5].points, 0)
 })

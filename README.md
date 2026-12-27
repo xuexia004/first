@@ -1,4 +1,4 @@
-# ContribLens v0.3.0
+# ContribLens v0.4.0
 
 ContribLens 是面向桌面浏览器的开源贡献工作台。你可以发现 GitHub Issue、核对已有工作、调查源码、制作单文件补丁、记录回归结果，再准备和跟进 PR。**留言、提交代码、推送分支和发布 PR 均由你完成。**
 
@@ -32,9 +32,22 @@ docker compose -f compose.yaml -f deploy/compose.ca.yaml up -d --build --wait
 
 未配置 OAuth 时可用游客模式。要在两台设备上同步，需要两台设备访问同一个后端。共享部署应把本地端口置于 HTTPS 反向代理后，并使用固定域名。
 
+#### 仅限环境所有者访问的个人站点
+
+站点已有 HTTPS 和上游身份校验，并且只有拥有者可以访问时，可通过 [GitHub App 清单](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest) 开通登录。**不要在公开、共享或可绕过上游身份校验的服务上启用此入口**，首次访问者可能抢先配置登录应用。该模式仅支持一个后端进程。保留稳定的源地址和数据卷。
+
+```sh
+export APP_ORIGIN=https://your-private-host.example
+docker compose -f compose.yaml -f deploy/compose.personal.yaml up -d --build --wait
+```
+
+打开「个人空间 → 创建 GitHub App」，在 GitHub 核对名称和网站地址，确认创建并授权。创建请求与当前浏览器绑定，30 分钟内有效。应用不申请仓库权限，不订阅事件。登录只使用 GitHub 身份。服务端将源地址与客户端凭据写入独立的 `github_identity` 卷，丢弃应用私钥和 webhook 密钥。该卷包含明文凭据，请限制主机和备份的访问权限。配置成功后入口切换为「GitHub 登录」。更换域名或重新部署前，请同步核对 GitHub 回调地址及凭据配置。
+
+#### 共享部署或本机开发
+
 1. 在 [GitHub OAuth Apps](https://github.com/settings/applications/new) 创建应用。Homepage URL 填网站源地址，例如 `http://127.0.0.1:3000`，Authorization callback URL 填 `http://127.0.0.1:3000/api/auth/github/callback`。换成线上站点时，两项都需替换为真实 HTTPS 地址。
 2. 将 `GITHUB_CLIENT_ID` 和 `GITHUB_CLIENT_SECRET` 写入本机 `.env` 或部署平台的后端密钥配置。设置 `APP_ORIGIN` 为浏览器访问的精确源地址，包含非默认端口，末尾不加斜杠。Compose 留空时使用本机地址和 `APP_PORT`。不要将密钥写入前端、提交仓库或发到聊天中。
-3. 运行 `docker compose up -d --wait`。点击「GitHub 登录」，授权后核对右上角账号和同步状态。授权仅用于读取 GitHub 数字 ID 与登录名，不申请仓库写权限，不持久化 GitHub 访问令牌。
+3. 运行 `docker compose up -d --wait`。点击「个人空间 → GitHub 登录」，授权后核对账号和同步状态。授权仅用于读取 GitHub 数字 ID 与登录名，不申请仓库写权限，不持久化 GitHub 访问令牌。
 4. 进入「账户与同步」即可手动同步、设置 Pi 对话同步或退出当前浏览器的会话。退出后可继续编辑原游客草稿。其他设备需单独退出。
 
 使用 GitHub 授权码流程、一次性 state、PKCE、HttpOnly 会话 Cookie 与写请求来源检查。授权尝试 10 分钟有效，会话 7 天有效。线上启用 Secure Cookie。请为代理配置 HTTPS、请求限流、超时、数据库备份及恢复演练，避免将查询参数、Cookie、请求体或令牌写入访问日志。尤其要限制登录入口、GitHub 查询和模型端点。服务健康检查 `/api/health` 仅指示 HTTP 进程状态。
@@ -43,7 +56,7 @@ docker compose -f compose.yaml -f deploy/compose.ca.yaml up -d --build --wait
 
 | 数据 | 游客 | 登录后 |
 | --- | --- | --- |
-| 偏好、收藏、公开 Issue 快照、核对进度、英文草稿、调查摘要、PR 草稿和跟进 | 此浏览器 | 按 GitHub 账号同步 |
+| 个人资料、偏好、收藏、公开 Issue 快照、任务来源及归档状态、核对进度、英文草稿、调查摘要、PR 草稿和跟进 | 此浏览器 | 按 GitHub 账号同步 |
 | Pi 问答 | 此浏览器 | 每台设备默认关闭。开启后进入独立云端会话，每个上下文最多 10 轮问答，不迁移原有本机对话 |
 | 最近搜索、源码副本、补丁、运行命令、原始输出、验证详情、旧版未分离的 PR 正文 | 此浏览器 | 不加入账号同步，换设备后重新载入并验证 |
 
@@ -69,16 +82,26 @@ Vite 将 `/api` 代理到本机 FastAPI。若启用账号，启动前在进程�
 
 ## 找到适合你的 Issue
 
-1. 点击右上角的「推荐偏好」图标，选择技术栈和贡献方向，也可添加自己常用的标签。默认偏好为 Python、TypeScript、文档。
+首页按偏好语言和轮换语言向 GitHub 查询公开、开放、未指派的 Issue。每批最多查询三个语言窗口，每个仓库最多两条，合计最多 48 条。查询缓存约五分钟。「换一批」在当前候选中打乱推荐顺序，尽量避开刚看过的任务，不额外发起搜索。可切换到「推荐分」按分数排序。遇到 API 限流时，可选择「演示练习」继续体验。
+
+1. 在「个人空间 → 推荐偏好」选择技术栈、贡献方向、参与经验和可投入时间。也可添加自己的标签。默认选择 Python、TypeScript 和文档。
 2. **手动搜索**　点击「GitHub 搜索」，输入关键词，选择语言、任务方向、新手友好或未指派，也可以直接输入 GitHub 搜索条件，例如 `MCP language:Python label:"good first issue" no:assignee`。点击「套用我的偏好」可预填条件。旁边的「在列表中搜索」只筛选已加载的内容。
 3. **请 Pi 查找**　打开「Pi 助手」，选择「按偏好搜索 GitHub」或输入「帮我找适合新手的 Python 文档 Issue」。偏好搜索用第一种已知语言和一个任务标签缩小范围，默认限定未指派。当前最多取 12 条开放 Issue，再按全部偏好重排。Pi 推荐其中最多 3 条，排除已知已指派或已有相关 PR 的任务。排名只反映本次结果窗口。
-4. 查看匹配项和分值。技术栈与标签匹配最高 40 分，缺少精确匹配时标题或仓库名中的相关关键词可得 24 分。任务类型和参与指引各占 30 分。选中搜索结果后，点「核实并进入工作区」获取最新仓库语言、负责人、PR 和讨论。搜索结果需进一步核实。新证据可能改变推荐分或分类。
+4. 查看匹配项和分值。总分由技术栈（30）、贡献方向（22）、经验（16）、可投入时间（12）、收藏过该仓库的任务（10）和近期更新（10）组成。仅命中标题或仓库名关键词时技术栈得 18 分。难度和范围按标题与标签估算，匹配分不代表可以认领。选中搜索结果后，点「核实并进入工作区」获取最新仓库语言、负责人、PR 和讨论。搜索结果需进一步核实。新证据可能改变推荐分或分类。
 
 搜索通过 [GitHub Search API](https://docs.github.com/en/rest/search/search#search-issues-and-pull-requests) 读取公开数据，无需提供令牌。一个新查询通常消耗一次搜索请求，同一分钟内重复条件使用短期缓存。单条任务核查通常需要 4 到 6 次常规请求。搜索和常规接口各有配额，可能受共享出口和二级限流影响。遇到限制请等待后再试，参见 [GitHub REST API 请求限制](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)。
 
+## 阅读与追踪 Issue
+
+进入工作区会把任务加入「进行中」。可切换任务、回到「发现 Issue」继续浏览，或将任务归档到「贡献记录」。从记录继续时会恢复任务。已合并的 PR 仍可在贡献记录查看。
+
+- 「要解决什么」按原文标题、段落和清单提取问题、复现步骤、预期和验收条件，另列讨论摘录。普通待办与明确验收分开标识。缺失的目标需要向维护者确认。此处采用本地规则，保留原文语言。
+- 页面提供原文、作者、仓库链接与元数据、关联 PR 和讨论时间线。实际 GitHub 原文采用 Markdown 渲染，外部图片只显示链接。时间线每页最多 50 个事件，可翻页或仅看评论。遇到缺失或限流时，请对照 GitHub 原文核实。
+- 「进行中」的追踪按钮按需获取状态、标题和评论数。工作区的「刷新动态」重读当前时间线页，缓存约 30 秒。「刷新证据」另外核对负责人和 PR，证据变化后需重新核对。仓库元数据缓存约 10 分钟。站点不会在后台代用户发言。
+
 ## Pi 助手
 
-桌面侧栏按需加载开源 [Pi Agent Core](https://github.com/earendil-works/pi/tree/v1.12.0/packages/agent)（MIT，`@earendil-works/pi-agent-core@1.12.0`）。在「发现 Issue」选中 #218，打开「Pi 助手」，点「演练修复与验证」。Pi 会读取证据、定位演示文件、准备修改、生成差异并对比检查。点击「采纳补丁并查看验证」后才写入当前浏览器。此时完成 3 项准备，你仍需人工核对三处证据。
+桌面侧栏按需加载开源 [Pi Agent Core](https://github.com/earendil-works/pi/tree/v1.12.0/packages/agent)（MIT，`@earendil-works/pi-agent-core@1.12.0`）。在「演示练习」中选中 #218，打开「Pi 助手」，点「演练修复与验证」。Pi 会读取证据、定位演示文件、准备修改、生成差异并对比检查。点击「采纳补丁并查看验证」后才写入当前浏览器。此时完成 3 项准备，你仍需人工核对三处证据。
 
 | 你可以输入 | 操作 |
 | --- | --- |
@@ -100,7 +123,7 @@ Vite 将 `/api` 代理到本机 FastAPI。若启用账号，启动前在进程�
 
 演示不需要 GitHub、Docker 或模型。54 条样例的分类数量参考历史扫描，Issue 内容、人物、PR 和练习文件均为虚构。下面的超时设置只适用于演练。
 
-1. 在「发现 Issue」搜索 `#218`，选中 **Document client timeout defaults**，点击「进入贡献工作区」。依次展开 Issue 原文、负责人和关联 PR、近期讨论，逐项核对并勾选。编辑英文留言，可保存到「草稿箱」。
+1. 完整版先选「演示练习」。在「发现 Issue」搜索 `#218`，选中 **Document client timeout defaults**，点击「进入贡献工作区」。依次展开 Issue 原文、负责人和关联 PR、近期讨论，逐项核对并勾选。编辑英文留言，可保存到「草稿箱」。
 2. 进入「源码调查」，点击「载入演示文件」。阅读贡献指南、`docs/client.md` 和预填的修改计划。
 3. 在「复现与修改」点击「运行原文检查」，观察缺少默认值和覆盖示例的提示。点击「采用示例修改」，再点「生成补丁并检查」。
 4. 在「回归验证」对照差异和前后输出。内置检查应找到默认 30 秒的说明和 `client = DemoClient(timeout=60)`。它只检查示例文档，未运行上游 SDK。
@@ -108,7 +131,7 @@ Vite 将 `/api` 代理到本机 FastAPI。若启用账号，启动前在进程�
 
 ## 参与真实项目
 
-1. 点击右上角滑杆图标设置「推荐偏好」，再用「扫描仓库」输入公开仓库名（如 `modelcontextprotocol/python-sdk`）或 GitHub 仓库网址。按关键词、标签和语言筛选，可收藏候选 Issue。推荐分由技术栈匹配、任务类型、参与指引三项本地规则组成，上限分别为 40、30、30 分。
+1. 在「个人空间」中设置「推荐偏好」，再用「扫描仓库」输入公开仓库名（如 `modelcontextprotocol/python-sdk`）或 GitHub 仓库网址。按关键词、标签和语言筛选，可收藏候选 Issue。
 2. 对照 GitHub 原文核实三项证据后逐项勾选。工作台交叉检查时间线与最近更新的最多 100 个开放 PR，展示明确引用，单列相似标题。标题相似、查询不完整、暂未发现引用均不能保证无人处理。匹配分与任务状态独立。认领前请点击「刷新证据」，结果变化会清除旧勾选并保留草稿。英文留言来自模板，请按项目规范修改并自行发布。
 3. 在「源码调查」点击「查找相关源码」。工作台按 Issue 关键词排列默认分支指定提交的候选路径，最多显示 5,000 条。阅读贡献指南，点击行号定位原文，选择「设为修改目标」。每次处理一个已有的 UTF-8 文本文件，读取上限 100 KiB。建议用英文填写调查结论与修改计划，它会进入 PR 正文。
 4. 在「复现与修改」展开「如何取得相同版本的源码」，按提示检出对应提交。在项目环境复现问题，记录命令和现象。编辑文件、生成补丁并审阅差异，下载 `contriblens.patch`。静态检查包含变更、冲突标记、常见凭证格式，以及 Python、JSON、TOML 的语法检查。网页不会执行仓库代码。
@@ -168,7 +191,7 @@ CONTRIBLENS_OLLAMA_MODEL=qwen2.5-coder:7b python3 -m backend.app
 
 ## 数据与边界
 
-- 真实扫描通过 `api.github.com` 匿名读取最近更新的最多 120 条开放记录，排除 PR 后最多返回 15 条 Issue。每条最多检查 200 个时间线事件，展示最近 3 条留言。匿名限额通常为每个出口 IP 每小时 60 次请求，源码调查和 PR 刷新也会消耗配额。
+- 真实扫描通过 `api.github.com` 匿名读取最近更新的最多 120 条开放记录，排除 PR 后最多返回 15 条 Issue。每条在扫描时最多检查 200 个时间线事件，核对面板保留最近 3 条留言。工作区的讨论时间线另按页查询。匿名限额通常为每个出口 IP 每小时 60 次请求，源码调查和 PR 刷新也会消耗配额。
 - 浏览器本地数据存放于 IndexedDB 和 localStorage。清除站点数据会删除游客记录、本地证据和未同步修改，已上传的账号数据仍会保留。搜索条件会发送给 GitHub，勿输入密钥或私人信息。验证命令、原始输出和跳过原因不会自动进入真实项目的 PR 正文、预填链接或常规导出文件。原始记录仍保存在此浏览器。公开摘要、调查计划及手写内容需自行脱敏，工作记录导出会包含补丁和备忘。链接里可能包含完整 PR 正文。
 - 验证变化后，工作台会重置审批，更新可识别的验证段，并尽量保留手写说明。无法合并的旧稿会保留在本机，请核对差异后再批准。只有用户在 GitHub 上确认才会真正发布。
 - 首次打开会把旧的任务记录逐条迁移。升级前请退出仍运行旧版的标签页。每条任务单独保存。同一任务出现并发编辑时，可备份两个版本，再选择要保留的版本。冲突备份包含完整私有记录，请勿分享。版本核对与写入使用同一个 IndexedDB 事务。浏览器提供 Web Locks 时还会合并排队中的编辑。
@@ -189,6 +212,7 @@ CONTRIBLENS_OLLAMA_MODEL=qwen2.5-coder:7b python3 -m backend.app
 python -m pip install playwright
 alembic check
 TEST_DATABASE_URL="$DATABASE_URL" python -m unittest discover -s tests/accounts -v
+python -B tests/accounts/profile_journey.py /usr/bin/chromium /tmp/contriblens-qa
 python -B tests/accounts/run_journey.py /usr/bin/chromium /tmp/contriblens-qa
 python -B tests/accounts/conflict_journey.py /usr/bin/chromium /tmp/contriblens-qa
 python -B tests/accounts/privacy_journey.py /usr/bin/chromium /tmp/contriblens-qa
@@ -203,10 +227,10 @@ python -B tests/accounts/privacy_journey.py /usr/bin/chromium /tmp/contriblens-q
 也可在项目根目录将演示站部署到 Docker。镜像中仅添加演示 HTML 和 Nginx 配置，使用非特权用户，容器健康检查直接读取首页。
 
 ```sh
-docker build -f deploy/Dockerfile -t contriblens:0.3.0 .
+docker build -f deploy/Dockerfile -t contriblens:0.4.0 .
 docker run -d --name contriblens-v03 --restart unless-stopped \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL \
-  --security-opt no-new-privileges -p 3100:3100 contriblens:0.3.0
+  --security-opt no-new-privileges -p 3100:3100 contriblens:0.4.0
 ```
 
 容器监听 3100，外部访问还需对应的托管入口和 HTTPS 证书。网站根路径为 `/`，探活地址为 `/healthz`。更新时可先把新镜像部署到备用端口，通过验收后再切换入口，保留上一版镜像以便回滚。
@@ -217,6 +241,8 @@ docker run -d --name contriblens-v03 --restart unless-stopped \
 
 ```sh
 python3 -B tests/agent_desktop.py /usr/bin/chromium
+python3 -B tests/feed_desktop.py /usr/bin/chromium
+python3 -B tests/menus_desktop.py /usr/bin/chromium
 python3 -B tests/notes_desktop.py /usr/bin/chromium
 python3 -B tests/pr_safety_desktop.py /usr/bin/chromium
 python3 -B tests/showcase_desktop.py /usr/bin/chromium http://127.0.0.1:3100/

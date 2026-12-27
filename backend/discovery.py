@@ -1,0 +1,269 @@
+"""Public GitHub discovery plus read-only repository and Issue history snapshots."""
+
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from functools import lru_cache
+from itertools import zip_longest
+import re
+import threading
+import time
+from urllib.parse import urlencode
+
+from github_search import _issue
+from server import GitHub, REPOSITORY, ScanError, valid_repo
+
+# Match the language controls in src/search.ts. A filter can never introduce
+# another search qualifier or change the public/open constraints.
+_LANGUAGES = {v.lower(): v for v in (
+    "Python", "TypeScript", "JavaScript", "Rust", "Go", "Java", "C++", "C", "C#",
+    "Kotlin", "Swift", "PHP", "Ruby", "Dart", "Scala", "Shell", "HTML", "CSS",
+    "Vue", "Lua", "Elixir",
+)}
+_ROTATE = ("Rust", "Go", "JavaScript", "Java", "C++", "Kotlin", "Ruby", "Swift")
+_SEARCH_LOCKS = {language: threading.Lock() for language in _LANGUAGES.values()}
+_INVALID = (KeyError, TypeError, AttributeError, ValueError)
+_RELATED = re.compile(rf"https://github\.com/{REPOSITORY.pattern}/(issues|pull)/([1-9][0-9]*)")
+_PAGE_SIZE = 50
+_PAGE_LIMIT = 1000
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _text(value):
+    if not isinstance(value, str):
+        raise ValueError
+    return value
+
+
+def _count(value):
+    if type(value) is not int or value < 0:
+        raise ValueError
+    return value
+
+
+@lru_cache(maxsize=24)
+def _stream(language, window):
+    expression = (
+        f'is:issue is:open is:public archived:false no:assignee language:{language} '
+        'label:"good first issue","help wanted","documentation"'
+    )
+    query = urlencode({"q": expression, "sort": "updated", "order": "desc", "per_page": 30})
+    data, _ = GitHub().get("/search/issues?" + query)
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        raise ScanError(502, "GitHub 未返回有效的推荐列表。")
+    partial = data.get("incomplete_results") is not False
+    items = []
+    for row in data["items"][:30]:
+        try:
+            # Match manual search validation. PRs and timeline coverage remain
+            # unknown until /api/evidence checks the selected candidate.
+            issue = _issue(row, language)
+            if (row.get("repository") or {}).get("private"):
+                partial = True
+                continue
+            if issue["assignees"]:
+                continue
+            if len(issue["body"]) > 2000:
+                issue["body"] = issue["body"][:2000] + "…"
+            items.append({**issue, "pending": True})
+        except _INVALID:
+            partial = True
+    if not items and data["items"]:
+        raise ScanError(502, "GitHub 未返回可用的公开 Issue。")
+    return items, partial, _now()
+
+
+def _get_stream(language):
+    # Coalesce simultaneous home-page loads. lru_cache alone permits duplicate misses.
+    with _SEARCH_LOCKS[language]:
+        return _stream(language, int(time.monotonic() // 300))
+
+
+def discover(language=""):
+    preferred = _LANGUAGES.get(language.lower()) if isinstance(language, str) else None
+    if language != "" and not preferred:
+        raise ScanError(400, "请从支持的编程语言中选择。")
+    rotation = _ROTATE[int(time.time() // 3600) % len(_ROTATE)]
+    languages = list(dict.fromkeys((preferred or "Python", "TypeScript", rotation, "Python")))[:3]
+    streams, dates, errors = [], [], []
+    partial = False
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        jobs = [pool.submit(_get_stream, lang) for lang in languages]
+        for job in jobs:
+            try:
+                items, incomplete, fetched_at = job.result()
+                streams.append(items)
+                dates.append(fetched_at)
+                partial |= incomplete
+            except ScanError as exc:
+                errors.append(exc)
+    if errors and not any(streams):
+        raise errors[0]
+
+    seen = set()
+    per_repo = Counter()
+    issues = []
+    for batch in zip_longest(*streams):
+        for issue in batch:
+            if issue is None:
+                continue
+            repo = issue["repo"].lower()
+            identity = (repo, issue["number"])
+            if identity in seen or per_repo[repo] >= 2:
+                continue
+            seen.add(identity)
+            per_repo[repo] += 1
+            issues.append(issue)
+    return {"issues": issues[:48], "fetchedAt": min(dates), "partial": partial or bool(errors)}
+
+
+def repository(repo):
+    if not valid_repo(repo):
+        raise ScanError(400, "请按 owner/repo 格式输入 GitHub 仓库名。")
+    return _repository(repo.lower(), int(time.monotonic() // 600))
+
+
+@lru_cache(maxsize=96)
+def _repository(repo, window):
+    row, _ = GitHub().get(f"/repos/{repo}")
+    try:
+        name = row["full_name"]
+        if row["private"] is not False or not valid_repo(name) or name.lower() != repo:
+            raise ScanError(404, "无法核实该公开仓库。")
+        license_info = row.get("license") or {}
+        license_id = license_info.get("spdx_id")
+        if license_id in (None, "NOASSERTION"):
+            license_id = license_info.get("name") or ""
+        topics = row.get("topics", [])
+        if not isinstance(topics, list) or type(row["archived"]) is not bool:
+            raise ValueError
+        return {
+            "repo": name, "description": _text(row.get("description") or ""),
+            "language": _text(row.get("language") or ""), "stars": _count(row["stargazers_count"]),
+            "forks": _count(row["forks_count"]), "openIssues": _count(row["open_issues_count"]),
+            "updatedAt": _text(row["updated_at"]), "license": _text(license_id),
+            "topics": [_text(t) for t in topics], "url": "https://github.com/" + name,
+            "archived": row["archived"], "defaultBranch": _text(row["default_branch"]),
+        }
+    except _INVALID as exc:
+        raise ScanError(502, "GitHub 返回的仓库信息不完整。") from exc
+
+
+_ACTIONS = {
+    "closed": "关闭了 Issue", "reopened": "重新打开了 Issue", "locked": "锁定了讨论",
+    "unlocked": "解锁了讨论", "pinned": "置顶了 Issue", "unpinned": "取消了置顶",
+    "marked_as_duplicate": "标记为重复 Issue", "unmarked_as_duplicate": "取消了重复标记",
+    "transferred": "转移了 Issue", "mentioned": "提到了参与者", "subscribed": "订阅了更新",
+    "unsubscribed": "取消了订阅", "comment_deleted": "删除了评论",
+    "connected": "关联了其他任务", "disconnected": "取消了任务关联",
+    "converted_to_discussion": "将 Issue 转为讨论",
+}
+
+
+def _event(row, repo, issue_url):
+    kind = _text(row["event"])
+    author = _text((row.get("actor") or row.get("user") or {}).get("login") or "")
+    created = _text(row.get("created_at") or (row.get("committer") or {}).get("date") or "")
+    url = ""
+    if kind == "commented":
+        body = _text(row.get("body") or "")
+        link = row.get("html_url") or ""
+        if re.fullmatch(re.escape(issue_url) + r"#issuecomment-[0-9]+", link, re.I):
+            url = link
+    elif kind == "cross-referenced":
+        source = row["source"]["issue"]
+        url = _text(source["html_url"])
+        link = _RELATED.fullmatch(url)
+        if not link or type(source["number"]) is not int or int(link[2]) != source["number"]:
+            raise ValueError
+        state = "已关闭" if source["state"] == "closed" else "开放中"
+        if (source.get("pull_request") or {}).get("merged_at"):
+            state = "已合并"
+        item = "PR" if link[1] == "pull" else "Issue"
+        source_repo = url.removeprefix("https://github.com/").rsplit("/", 2)[0]
+        if not valid_repo(source_repo):
+            raise ValueError
+        prefix = "" if source_repo.lower() == repo.lower() else source_repo + " "
+        body = f"在 {prefix}{item} #{link[2]} 中引用了此任务 · {state} · " + _text(source["title"])
+    elif kind in ("labeled", "unlabeled"):
+        body = ("添加标签 " if kind == "labeled" else "移除标签 ") + _text(row["label"]["name"])
+    elif kind in ("assigned", "unassigned"):
+        body = ("指派给 @" if kind == "assigned" else "取消指派 @") + _text(row["assignee"]["login"])
+    elif kind in ("milestoned", "demilestoned"):
+        body = ("加入里程碑 " if kind == "milestoned" else "移出里程碑 ") + _text(row["milestone"]["title"])
+    elif kind == "renamed":
+        body = "修改标题 · " + _text(row["rename"]["from"]) + " → " + _text(row["rename"]["to"])
+    elif kind == "referenced":
+        sha = _text(row["commit_id"])
+        if not re.fullmatch(r"[a-fA-F0-9]{40}", sha):
+            raise ValueError
+        # Commit references can originate in another repository.
+        origin = row.get("commit_url") or ""
+        path = re.fullmatch(rf"https://api\.github\.com/repos/({REPOSITORY.pattern})/commits/{sha}", origin)
+        if path and valid_repo(path[1]):
+            url = f"https://github.com/{path[1]}/commit/{sha}"
+        body = f"在提交 {sha[:8]} 中引用了此任务"
+    else:
+        body = _ACTIONS.get(kind, "GitHub 事件 · " + kind)
+    result = {"kind": kind, "author": author, "createdAt": created, "body": body, "url": url}
+    if kind == "commented" and row.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"):
+        result["association"] = row["author_association"]
+    return result
+
+
+def issue_status(repo, number, page="1"):
+    if (not valid_repo(repo) or not re.fullmatch(r"[1-9][0-9]{0,9}", str(number))
+            or not re.fullmatch(r"[1-9][0-9]{0,3}", str(page)) or int(page) > _PAGE_LIMIT):
+        raise ScanError(400, "请检查仓库名、Issue 编号和时间线页码。")
+    return _status(repo.lower(), int(number), int(page), int(time.monotonic() // 30))
+
+
+@lru_cache(maxsize=32)
+def _status(repo, number, page, window):
+    client = GitHub()
+    path = f"/repos/{repo}/issues/{number}"
+    row, _ = client.get(path)
+    try:
+        canonical = _text(row["repository_url"]).removeprefix("https://api.github.com/repos/")
+        url = f"https://github.com/{canonical}/issues/{number}"
+        if (not valid_repo(canonical) or canonical.lower() != repo
+                or row["repository_url"] != "https://api.github.com/repos/" + canonical
+                or row["html_url"] != url or type(row["number"]) is not int or row["number"] != number
+                or row["state"] not in ("open", "closed") or "pull_request" in row):
+            raise ScanError(409, "该记录不是指定的 GitHub Issue。")
+        if not isinstance(row["labels"], list) or not isinstance(row["assignees"], list):
+            raise ValueError
+        result = {
+            "repo": canonical, "number": number, "url": url, "state": row["state"],
+            "stateReason": _text(row.get("state_reason") or ""), "title": _text(row["title"]),
+            "body": _text(row.get("body") or ""), "author": _text((row.get("user") or {}).get("login") or ""),
+            "labels": [_text(v["name"]) for v in row["labels"]],
+            "assignees": [_text(v["login"]) for v in row["assignees"]],
+            "comments": _count(row["comments"]), "createdAt": _text(row["created_at"]),
+            "updatedAt": _text(row["updated_at"]), "fetchedAt": _now(),
+        }
+    except _INVALID as exc:
+        raise ScanError(502, "GitHub 返回的 Issue 信息不完整。") from exc
+
+    events, partial, more = [], False, False
+    try:
+        rows, more = client.get(f"{path}/timeline?per_page={_PAGE_SIZE}&page={page}")
+        if not isinstance(rows, list):
+            raise ValueError
+        for entry in rows[:_PAGE_SIZE]:
+            try:
+                events.append(_event(entry, canonical, url))
+            except _INVALID:
+                partial = True
+    except (ScanError, ValueError):
+        partial = True
+    if page == 1 and not more and sum(e["kind"] == "commented" for e in events) < result["comments"]:
+        partial = True
+    if page == _PAGE_LIMIT and more:
+        more, partial = False, True
+    # GitHub emits UTC timestamps. Stable ordering preserves tied timestamps.
+    events.sort(key=lambda e: (not e["createdAt"], e["createdAt"]))
+    return {**result, "events": events, "page": page, "partial": partial, "hasNext": more}

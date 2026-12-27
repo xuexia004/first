@@ -1,6 +1,7 @@
 """Desktop journey against the local OAuth test provider, real Pi and the sync API."""
 
 import json
+import re
 from pathlib import Path
 from time import monotonic
 
@@ -42,10 +43,38 @@ def button(scope, label):
     return scope.get_by_role("button", name=label, exact=True)
 
 
+def account(page):
+    return button(page, "个人空间")
+
+
+def start(page, url):
+    # The OAuth redirect opens a fresh home feed. Keep these account tests offline.
+    page.route("**/api/discover**", lambda route: route.fulfill(status=503, json={"error": "offline"}))
+    page.goto(url.rstrip("/") + "/?demo=1")
+    expect(account(page)).to_be_visible()
+
+
+def space(page, section="个人资料"):
+    panel = page.locator("main.personal")
+    if not panel.is_visible():
+        account(page).click()
+    button(panel, section).click()
+    return panel
+
+
+def leave_space(page):
+    panel = page.locator("main.personal")
+    button(panel, "返回").click()
+    expect(panel).not_to_be_visible()
+
+
 def open_issue(page, number):
     button(page, "发现 Issue").first.click()
+    demo = button(page, "演示练习").first
+    if demo.is_visible():
+        demo.click()
     page.get_by_label("搜索 Issue", exact=True).fill(f"#{number}")
-    button(page, "进入贡献工作区").click()
+    page.get_by_role("button", name=re.compile(r"^(进入贡献工作区|继续处理 · )")).click()
     expect(page.locator(".backbar")).to_contain_text(f"#{number}")
 
 
@@ -57,13 +86,13 @@ def draft(page, text):
 
 
 def preferences(page, *, typescript, toggle=False):
-    button(page, "推荐偏好").click()
-    dialog = page.get_by_role("dialog")
-    item = button(dialog, "TypeScript")
+    panel = space(page, "推荐偏好")
+    item = button(panel, "TypeScript")
     expect(item).to_have_attribute("aria-pressed", "true" if typescript else "false")
     if toggle:
         item.click()
-    button(dialog, "保存偏好" if toggle else "关闭").click()
+        button(panel, "保存偏好").click()
+    leave_space(page)
 
 
 def pi(page):
@@ -132,12 +161,8 @@ def resume(page, number):
     expect(page.locator(".backbar")).to_contain_text(f"#{number}")
 
 
-def account(page):
-    return page.get_by_role("button", name="账户与同步")
-
-
 def login(page, url, name):
-    button(page, "GitHub 登录").click()
+    button(space(page), "GitHub 登录").click()
     page.wait_for_url(url + "/fake/github**")
     button(page, name).click()
     expect(account(page)).to_contain_text("已同步", timeout=15000)
@@ -149,20 +174,16 @@ def login(page, url, name):
 
 
 def logout(page):
-    account(page).click()
-    button(page.get_by_role("dialog"), "退出登录").click()
-    expect(button(page, "GitHub 登录")).to_be_visible()
+    button(space(page, "账户与同步"), "退出登录").click()
+    expect(account(page)).to_contain_text("游客模式", timeout=15000)
 
 
 def sync(page):
-    account(page).click()
-    dialog = page.get_by_role("dialog")
-    with page.expect_response("**/api/sync"):
-        button(dialog, "立即同步").click()
-    if dialog.is_visible():
-        page.keyboard.press("Escape")
-        expect(dialog).not_to_be_visible()
+    panel = space(page, "账户与同步")
+    with page.expect_response(lambda r: r.url.endswith("/api/sync") and r.request.method == "GET"):
+        button(panel, "立即同步").click()
     expect(account(page)).to_contain_text("已同步", timeout=15000)
+    leave_space(page)
 
 
 def stored(page, url, headers, *, wait_for=None):
@@ -193,7 +214,7 @@ def exercise(browser, url, output: Path):
 
     first, second = desktop(), desktop()
     try:
-        first.goto(url)
+        start(first, url)
         open_issue(first, 164)
         draft(first, GUEST_DRAFT)
         first.reload()
@@ -214,7 +235,7 @@ def exercise(browser, url, output: Path):
         first.screenshot(path=output / "alice-merged.png", full_page=True)
         records(first, 1)
 
-        second.goto(url)
+        start(second, url)
         alice_other = login(second, url, "Alice")
         preferences(second, typescript=False)
         resume(second, 218)
@@ -260,6 +281,7 @@ def exercise(browser, url, output: Path):
         first.screenshot(path=output / "bob.png", full_page=True)
 
         second.reload()
+        second.locator(".flow button").first.click()
         expect(second.locator(".draft-body")).to_have_text(ALICE_DRAFT)
         assert BOB_DRAFT not in json.dumps(stored(second, url, alice_other))
         logout(first)

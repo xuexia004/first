@@ -13,9 +13,9 @@ from server import DIST, Handler
 
 def exercise(page, url):
     page.set_default_timeout(6000)
-    page.goto(url)
+    page.goto(url + "/?demo=1")
     expect(page.locator(".tabs b")).to_have_text(["40", "2", "12"])
-    expect(page.locator(".total b")).to_have_text("92")
+    expect(page.locator(".total b")).to_have_text("75")
     expect(page.locator(".wide")).to_be_in_viewport(ratio=1)
     page.get_by_label("选择仓库").select_option(label="MCP Python SDK")
     expect(page.locator(".tabs b")).to_have_text(["35", "1", "2"])
@@ -24,6 +24,8 @@ def exercise(page, url):
     selected = page.locator(".detail h2").inner_text()
     page.keyboard.press("Enter")
     expect(page.locator(".review h1")).to_have_text(selected)
+    active = page.get_by_role("button", name="进行中", exact=True)
+    expect(active).to_have_attribute("aria-current", "page")
     page.go_back()
     expect(page.locator(".detail h2")).to_have_text(selected)
     page.go_forward()
@@ -40,6 +42,13 @@ def exercise(page, url):
     expect(page.get_by_role("button", name="已复制")).to_be_visible()
     assert page.evaluate("navigator.clipboard.readText()") == text
     page.get_by_role("button", name="返回列表").click()
+    expect(page.locator(".detail h2")).to_have_text(selected)
+    expect(page.locator(".tabs b")).to_have_text(["35", "1", "2"])
+    active.click()
+    expect(page.locator(".task-row")).to_contain_text(selected)
+    page.get_by_role("button", name="继续", exact=True).click()
+    expect(page.locator(".draft-body")).to_have_text(text)
+    page.get_by_role("button", name="发现 Issue", exact=True).click()
     expect(page.locator(".detail h2")).to_have_text(selected)
     expect(page.locator(".tabs b")).to_have_text(["35", "1", "2"])
 

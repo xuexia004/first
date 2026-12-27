@@ -34,6 +34,11 @@ class Schema(BaseModel):
 
 class Profile(Schema):
     skills: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(max_length=50)
+    # Existing accounts have only the skills field. Keep all additions optional.
+    displayName: str = Field(default="", max_length=40)
+    bio: str = Field(default="", max_length=180)
+    experience: Literal["any", "beginner", "intermediate", "advanced"] = "any"
+    timeBudget: Literal["any", "short", "medium", "long"] = "any"
 
 
 class Turn(Schema):
@@ -135,6 +140,9 @@ class PullDraft(Schema):
 
 
 class Work(Schema):
+    archived: bool | None = None
+    startedAt: Name | None = None
+    via: Literal["feed", "search", "scan", "demo"] | None = None
     step: int | None = Field(default=None, ge=0, le=4)
     touched: Name | None = None
     summary: str | None = None
