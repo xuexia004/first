@@ -24,7 +24,6 @@ import {
 } from './workflow'
 import { issueId, repoName, type Note } from './model'
 import type { Issue } from './types'
-import './workspace.css'
 
 type WorkspaceProps = {
   issue: Issue

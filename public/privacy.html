@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>隐私政策 · ContribLens</title>
+  <meta name="description" content="了解游客记录、GitHub 授权、跨设备同步、必要 Cookie 和匿名访问统计的处理方式。" />
+  <meta name="robots" content="noindex,nofollow" />
+  <link rel="icon" type="image/svg+xml" href="/lens.svg" />
+  <link rel="stylesheet" href="/pages.css" />
+  <link rel="canonical" href="/privacy.html" />
+</head>
+<body>
+  <header>
+    <a class="brand" href="/"><img src="/lens.svg" alt="" width="34" height="34" />ContribLens</a>
+    <a href="/">返回首页</a>
+  </header>
+  <main>
+    <article>
+      <div class="intro"><span>版本 0.4.1</span><h1>隐私政策</h1></div>
+      <div class="copy">
+        <p>你可以用游客身份浏览、搜索和跟进开源任务。登录后，你的个人资料、偏好和部分贡献记录可以在设备间同步。这里说明不同操作涉及的数据和选择。</p>
+        <h2>浏览与搜索</h2>
+        <p>首页会根据偏好语言向本站服务器请求候选任务。服务器通过 GitHub 的公开接口查询 Issue、仓库信息、讨论、PR 和源码。搜索词、语言、仓库名和请求的公开文件路径会随查询发送给 GitHub。请勿在搜索框填写秘密或个人敏感信息。推荐排序在浏览器中计算。</p>
+        <h2>本机记录和账号同步</h2>
+        <ul>
+          <li>浏览器使用 localStorage 和 IndexedDB 保存设置、任务、草稿和编辑进度。游客记录不会因登录而自动上传。清除站点数据将移除本机记录，也会删除未同步的修改。</li>
+          <li>使用 GitHub 登录时，本站取得登录名和数字 ID，用于识别用户和隔离数据。授权不申请仓库写权限，服务端使用访问令牌获取身份后即丢弃令牌。若由部署者创建 GitHub App，客户端凭据保存在该实例的服务端。</li>
+          <li>登录后的资料、偏好、收藏、公开 Issue 快照、核对进度、手写摘要、草稿和 PR 跟进信息会保存到本站数据库。源码副本、补丁和原始测试输出不参加账号同步。</li>
+          <li>在「个人空间 → 账户与同步」可退出当前会话。退出不会清除该设备上的账号缓存或服务器记录。共用设备上请在退出后清除本站数据。</li>
+        </ul>
+        <h2>检查代码与使用 Pi</h2>
+        <p>完整版进行代码检查时，会将原文和修改稿交给本站服务器处理。启用模型时，问题、上下文、工具结果和所选代码片段可能被传给部署者配置的本机模型。Pi 对话默认保存在本机，每台设备可单独开启同步。同步时每个上下文最多保留 10 轮，关闭同步不会删除已上传的对话。</p>
+        <h2 id="cookies">必要 Cookie 和统计</h2>
+        <p>登录验证 Cookie 最长有效 10 分钟，首次创建应用时的验证 Cookie 最长有效 30 分钟，登录会话 Cookie 最长有效 7 天。它们用于验证请求和维持登录。浏览器禁用 Cookie 后仍可使用游客功能。</p>
+        <p>本站没有广告、跨站跟踪或非必要分析 Cookie。启用内置统计时，服务器仅按日累计页面请求和功能使用次数，保留最近 30 天的汇总。统计不保存 IP、账号、搜索词、来源网址或 Issue 内容。服务可能临时使用连接信息限制过量请求。托管平台和反向代理也可能为安全和运维处理连接日志，相关设置由各自运营者管理。</p>
+        <h2>保留、共享与删除</h2>
+        <p>本机数据保留至你在应用内删除或清理站点数据。账号记录在该实例中保留至你删除相应内容或部署者处理删除请求。同步删除会保留用于防止旧设备恢复内容的空记录和版本信息。要删除云端对话，请在开启同步时清空对应对话并等待同步。可在 GitHub 的应用设置撤销授权，撤销授权不会同时删除本站的历史记录。</p>
+        <p>点击外部链接会前往相应网站。请参阅 <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="noreferrer">GitHub 隐私声明</a>。导出的文件和预填的 PR 链接可能含你写入的内容，分享前请检查。</p>
+        <h2>联系与请求</h2>
+        <p>本站由 <span data-operator>当前实例的部署者</span> 运营。<span data-contact>个人预览由环境所有者管理。如需访问、更正或删除服务器记录，请通过取得访问权限时使用的渠道联系部署者。</span>请勿在请求中附上令牌、密码或私有代码。</p>
+        <a class="primary" href="/">发现开源机会 →</a>
+      </div>
+    </article>
+  </main>
+  <footer><a href="/privacy.html">隐私政策</a><a href="/terms.html">条款与条件</a></footer>
+</body>
+</html>

@@ -1,10 +1,12 @@
-# ContribLens v0.4.0
+# ContribLens v0.4.1
 
-ContribLens 是面向桌面浏览器的开源贡献工作台。你可以发现 GitHub Issue、核对已有工作、调查源码、制作单文件补丁、记录回归结果，再准备和跟进 PR。**留言、提交代码、推送分支和发布 PR 均由你完成。**
+ContribLens 是支持桌面和移动浏览器的开源贡献工作台。你可以发现 GitHub Issue、核对已有工作、调查源码、制作单文件补丁、记录回归结果，再准备和跟进 PR。**留言、提交代码、推送分支和发布 PR 均由你完成。**
 
-## 直接体验桌面演示
+[查看 v0.4.1 上线检查与性能结果](docs/launch-0.4.1.md)
 
-双击下载包中的 `showcase/index.html`，或在演示站点中点「演示指南 → 体验 #218」。Pi 可以预览修改建议、生成差异和检查文档。核对三项证据后，确认 PR 草稿并模拟合并。演示版只用虚构样例，所有操作都在浏览器内完成，不调用 GitHub、模型或后端。进度只存储在当前浏览器，换电脑或修改本地文件路径可能无法恢复。建议用桌面版 Chrome 或 Edge。
+## 直接体验演示
+
+双击下载包中的 `showcase/index.html`，或在演示站点中点「演示指南 → 体验 #218」。Pi 可以预览修改建议、生成差异和检查文档。核对三项证据后，确认 PR 草稿并模拟合并。演示版只用虚构样例，所有操作都在浏览器内完成，不调用 GitHub、模型或后端。进度只存储在当前浏览器，换电脑或修改本地文件路径可能无法恢复。在手机上，点选一条 Issue 即可原位展开详情并进入工作区。
 
 要搜索真实仓库，请按下面的方式启动完整版。两个版本使用不同的存储键，演示版不会读取完整版的工作记录。
 
@@ -26,6 +28,31 @@ docker compose up -d --build --wait
 ```sh
 export CONTRIBLENS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 docker compose -f compose.yaml -f deploy/compose.ca.yaml up -d --build --wait
+```
+
+### HTTPS 与公开部署
+
+个人预览继续使用平台的 HTTPS 和所有者验证。公开完整版请先准备独立域名和服务器，将 DNS 指向该服务器，开放 TCP 80、443 端口，并安装 Docker Compose 2.24.4 或更新版本。先按上文初始化配置并构建前端，将 `SITE_HOST` 设为域名，不带协议、路径和端口。配置 GitHub 登录时使用同一 HTTPS 源地址。通过以下方式启动，后续更新服务时也保留两个 Compose 文件。
+
+```sh
+docker compose -f compose.yaml -f deploy/compose.https.yaml up -d --build --wait
+```
+
+只有 Caddy 对公网开放。它会申请和续签证书，普通 HTTP 页面跳转至 HTTPS，明文 API 及写入请求会被拒绝。转发仅信任指定的内部代理。不要在公共部署中加载 `deploy/compose.personal.yaml`，也不要公开应用容器的 3000 端口。开发服务器、标准库游客版和单文件演示均不属于这套生产部署。
+
+- 在 `/privacy.html` 和 `/terms.html` 检查政策与条款。个人预览默认不展示联系方式。公开前用 `SITE_OPERATOR` 和 `SITE_CONTACT_EMAIL` 设置运营主体和公开邮箱，按实际运营地区、服务和数据流复核文本。现有版本仅使用必要的认证 Cookie。添加广告或非必要追踪前请重新评估同意义务。
+- 默认禁用索引。在准备好公开收录的 HTTPS 网站上显式设置 `SITE_INDEXABLE=1`。检查 `/robots.txt`、`/sitemap.xml`、首页规范地址和 `/share.jpg`。网站地图只含首页、隐私和条款。个人预览保持禁止收录。访问控制由上游身份验证完成。
+- 公开只读响应启用压缩，带内容指纹的静态资源长期缓存。API 按请求类型限制每分钟频率，搜索、扫描和推荐共享每个来源每分钟 12 次的额度，超限返回 429 和 `Retry-After`。计数保存在单个后端进程中。使用多个进程或实例时，请在共享网关或集中存储中实施统一限流。
+- 完整版和离线版的构建命令均会运行 `scripts/check-frontend.mjs`，检查常见凭据格式、敏感文件与构建环境中已知的密钥值。密钥仅配置在服务端，请勿通过 `VITE_*` 变量注入客户端。检查无法识别所有秘密，已经泄露的密钥应立即撤销并轮换。
+
+### 访问统计
+
+Compose 默认将每日计数写入独立的 `statistics` 卷。直接运行 Python 时，只有配置 `CONTRIBLENS_ANALYTICS_DB` 后才启用。服务器按 UTC 日期和固定功能名累计成功 GET 请求，启动、读取或写入时清理超过 30 天的计数。不会在统计表中写入账号、IP、搜索参数或 Issue 内容。刷新、预加载、自动测试也会计数，数据不能用作独立访客数或用户转化率。
+
+个人部署可通过 `/_reports/usage` 查看汇总。公开部署未提供这个页面，管理员可在项目目录查看数据。
+
+```sh
+docker compose -f compose.yaml -f deploy/compose.https.yaml exec -T web python -m backend.analytics
 ```
 
 ### 启用 GitHub 登录
@@ -101,7 +128,7 @@ Vite 将 `/api` 代理到本机 FastAPI。若启用账号，启动前在进程�
 
 ## Pi 助手
 
-桌面侧栏按需加载开源 [Pi Agent Core](https://github.com/earendil-works/pi/tree/v1.12.0/packages/agent)（MIT，`@earendil-works/pi-agent-core@1.12.0`）。在「演示练习」中选中 #218，打开「Pi 助手」，点「演练修复与验证」。Pi 会读取证据、定位演示文件、准备修改、生成差异并对比检查。点击「采纳补丁并查看验证」后才写入当前浏览器。此时完成 3 项准备，你仍需人工核对三处证据。
+Pi 助手在桌面使用侧栏，在手机使用全屏对话框。打开时按需加载开源 [Pi Agent Core](https://github.com/earendil-works/pi/tree/v1.12.0/packages/agent)（MIT，`@earendil-works/pi-agent-core@1.12.0`）。在「演示练习」中选中 #218，打开「Pi 助手」，点「演练修复与验证」。Pi 会读取证据、定位演示文件、准备修改、生成差异并对比检查。点击「采纳补丁并查看验证」后才写入当前浏览器。此时完成 3 项准备，你仍需人工核对三处证据。
 
 | 你可以输入 | 操作 |
 | --- | --- |
@@ -204,6 +231,19 @@ CONTRIBLENS_OLLAMA_MODEL=qwen2.5-coder:7b python3 -m backend.app
 运行 `python3 tests/agent_desktop.py /usr/bin/chromium` 可检查助手的补丁审批、对话隔离、工具回合和搜索核实。此测试模拟 Ollama 与 GitHub，无需模型或网络。
 
 
+### 移动端、无障碍与加载速度
+
+构建完整版后，使用 Python Playwright 和本地 Chromium 运行。对比度测试需要独立的 axe-core 4.11.1 文件，仅用于测试。最后两项需要启动 FastAPI 服务，请按实际端口修改地址。
+
+```sh
+python3 -B tests/mobile.py /usr/bin/chromium
+python3 -B tests/contrast.py /path/to/axe.min.js
+python3 -B tests/release_links.py http://127.0.0.1:3000
+python3 -B tests/page_speed.py 'http://127.0.0.1:3000/?demo=1'
+```
+
+速度脚本默认在 1440 和 390 像素宽度分别建立 3 个独立浏览器上下文，输出传输量、首屏内容绘制、最大内容绘制和布局偏移的中位数。使用演示数据可减少 GitHub 延时对比较的影响。去掉 `?demo=1` 可测试真实推荐加载。重新生成社交分享图和桌面图标可运行 `python3 scripts/share_card.py /usr/bin/chromium`，然后重新构建。
+
 ### 账号与数据库验收
 
 使用**专用测试数据库**，先设置 `DATABASE_URL` 并执行 `alembic upgrade head`。浏览器验收会写入随机测试用户及样例记录。测试进程临时替换 GitHub 授权页面、令牌交换和模型响应，实际运行 FastAPI、PostgreSQL、Pi 工具和 Chromium，不需要真实 OAuth 密钥。替身不包含在部署镜像里。
@@ -227,10 +267,10 @@ python -B tests/accounts/privacy_journey.py /usr/bin/chromium /tmp/contriblens-q
 也可在项目根目录将演示站部署到 Docker。镜像中仅添加演示 HTML 和 Nginx 配置，使用非特权用户，容器健康检查直接读取首页。
 
 ```sh
-docker build -f deploy/Dockerfile -t contriblens:0.4.0 .
+docker build -f deploy/Dockerfile -t contriblens:0.4.1 .
 docker run -d --name contriblens-v03 --restart unless-stopped \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL \
-  --security-opt no-new-privileges -p 3100:3100 contriblens:0.4.0
+  --security-opt no-new-privileges -p 3100:3100 contriblens:0.4.1
 ```
 
 容器监听 3100，外部访问还需对应的托管入口和 HTTPS 证书。网站根路径为 `/`，探活地址为 `/healthz`。更新时可先把新镜像部署到备用端口，通过验收后再切换入口，保留上一版镜像以便回滚。

@@ -18,6 +18,8 @@ const html = read(output)
       .replace(/<\/script/gi, '<\\/script') + '</script>')
   .replace(/<link [^>]*href="\.\/(assets\/[^"]+\.css)"[^>]*>/, (_, file) =>
     '<style>' + read('showcase/' + file).replace(/(?:\.\/|\.\.\/|\/)hills\.svg/g, inline('hills.svg')) + '</style>')
+  .replace(/<meta (?:property="og:|name="twitter:)[^>]+>|<link rel="(?:apple-touch-icon|canonical)"[^>]+>/g, '')
+  .replace(/src="(?:\.\/|\/)lens\.svg"/g, 'src="' + inline('lens.svg') + '"')
   .replace(/href="[^"]*lens\.svg"/, 'href="' + inline('lens.svg') + '"')
   .replace('<head>', `<head>
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">`)

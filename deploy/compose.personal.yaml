@@ -5,6 +5,8 @@ services:
     environment:
       APP_ORIGIN: ${APP_ORIGIN:?Set the exact private HTTPS origin}
       GITHUB_APP_SETUP_DIR: /var/lib/contriblens/identity
+      CONTRIBLENS_OWNER_REPORT: "1"
+      CONTRIBLENS_HTTPS_EDGE: "1"
     volumes:
       - github_identity:/var/lib/contriblens/identity
 volumes:

@@ -1,0 +1,82 @@
+/* Shared across light surfaces, including the selected cream and peach rows. */
+:root {
+  --accent: #a9401d;
+  --accent-dark: #8f3215;
+  --muted: #6e6258;
+  --faint: #72665d;
+  --control-edge: #948270;
+  --focus-ring: #923414;
+}
+
+.meta,
+.comments,
+.pi-controls,
+.source-lines button,
+.save[aria-pressed='false'] {
+  color: var(--muted);
+}
+.personal-nav > span,
+.hero .eyebrow {
+  color: var(--accent-dark);
+}
+.hero .stats { color: #694731; }
+.demo-mark { color: #78502c; }
+.flow button span,
+.total { color: #806049; }
+.score-ring svg { color: #bf592f; }
+.pi-choices button svg:last-child { color: var(--control-edge); }
+.issue-markdown a { text-decoration: underline; text-underline-offset: 0.16em; }
+
+.input input::placeholder,
+.space-field textarea::placeholder,
+input::placeholder,
+textarea::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+
+/* Only fields need a strong boundary. Keep decorative dividers and cards quiet. */
+.input,
+.picker-field,
+.picker-inline,
+.check input:not(:checked),
+.space-field textarea,
+.work-field :is(input, textarea),
+.code-editor,
+.pr-pad :is(input:not([type='checkbox']), textarea),
+.draft textarea,
+.pi-base form {
+  border-color: var(--control-edge);
+}
+.space-opt input:not(:checked) { background-color: var(--control-edge); }
+
+/* A composite control draws its ring on the visible wrapper. The native select
+   overlays the wrapper at zero opacity, so a ring on the select would be hidden. */
+:is(button, a, summary, textarea, input):focus-visible,
+.space-opt input:focus-visible,
+.pr-pad input:focus-visible,
+.input:focus-within,
+.pi-base form:has(textarea:focus-visible),
+.picker.picker:has(:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.input input:focus-visible,
+.pi-base textarea:focus-visible { outline: none; }
+.issue:focus-visible,
+.source-lines button:focus-visible,
+.task-switch button:focus-visible,
+.picker-input option:focus-visible,
+.picker-panel [data-active='true'] {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -3px;
+}
+body:has(.pi-shell) main :focus-visible {
+  scroll-margin-top: calc(var(--header-size) + 8px);
+}
+
+@media (forced-colors: active) {
+  :root { --focus-ring: Highlight; }
+  .space-opt input, .check input { appearance: auto; }
+  .space-opt input::before, .check input::after { display: none; }
+}

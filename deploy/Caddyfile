@@ -1,0 +1,41 @@
+{
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 1m
+		}
+	}
+	log default {
+		format filter {
+			fields {
+				request>uri delete
+				request>headers delete
+			}
+		}
+	}
+}
+
+# Never forward plaintext API requests or copy their query strings into redirects.
+http://{$SITE_HOST} {
+	@page {
+		method GET HEAD
+		not path /api /api/*
+	}
+	redir @page https://{$SITE_HOST}{path} 308
+	respond 403
+}
+
+# Caddy obtains and renews TLS certificates. Its default proxy policy discards
+# untrusted incoming X-Forwarded-* headers and supplies the peer IP and scheme.
+https://{$SITE_HOST} {
+	request_body {
+		max_size 524288
+	}
+	reverse_proxy web:3000 {
+		# Keep this one internal hop on the private Docker network.
+		transport http {
+			network_proxy none
+		}
+	}
+}

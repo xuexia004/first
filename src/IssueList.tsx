@@ -2,7 +2,7 @@ import { Repository } from './Repository'
 import { dateText } from './discovery'
 import type { MatchProfile } from './recommend'
 import { stages } from './workflow'
-import { useRef, type KeyboardEvent } from 'react'
+import { Fragment, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
 import {
   ArrowDownWideNarrow,
   ArrowRight,
@@ -66,7 +66,15 @@ function ScoreRing({ n }: { n: number }) {
   )
 }
 
+// On small screens we only fetch repository details after an explicit tap.
+const smallScreen = matchMedia('(max-width: 859px)')
+function listenToScreen(update: () => void) {
+  smallScreen.addEventListener('change', update)
+  return () => smallScreen.removeEventListener('change', update)
+}
+
 type ListProps = {
+  children: ReactNode
   profile: MatchProfile
   mixed: boolean
   items: Issue[]
@@ -86,6 +94,7 @@ type ListProps = {
   drafts: boolean
 }
 export function IssueList({
+  children,
   profile,
   mixed,
   items,
@@ -104,12 +113,14 @@ export function IssueList({
   open,
   drafts,
 }: ListProps) {
+  const compact = useSyncExternalStore(listenToScreen, () => smallScreen.matches)
+  const [expanded, setExpanded] = useState('')
   const rows = items.slice(page * pageSize, (page + 1) * pageSize)
   const pages = Math.ceil(items.length / pageSize)
   const ref = useRef<HTMLDivElement>(null)
 
   function move(e: KeyboardEvent, i: number) {
-    if (e.key === 'Enter' && selection === rows[i]) {
+    if (!compact && e.key === 'Enter' && selection === rows[i]) {
       e.preventDefault()
       open()
       return
@@ -126,101 +137,119 @@ export function IssueList({
   }
 
   return (
-    <section className="card list-card" aria-label="Issue 列表">
-      <header className="list-head">
-        <h2>
-          {drafts ? '已存草稿' : '候选 Issue'} <small>{items.length}</small>
-        </h2>
-        <Select
-          value={repo}
-          label="选择仓库"
-          onChange={setRepo}
-          options={[['', '全部仓库'], ...repos.map((i): [string, string] => [i.repo, repoName(i)])]}
-        />
-        <Select
-          value={sort}
-          label="排序"
-          onChange={setSort}
-          icon={<ArrowDownWideNarrow size={16} />}
-          options={[
-            ...(mixed ? [['mixed', '综合推荐'] as [string, string]] : []),
-            ['rank', '推荐分'],
-            ['recent', '最近更新'],
-            ['comments', '评论数'],
-          ]}
-        />
-      </header>
-      <div ref={ref}>
-        {rows.map((issue, index) => {
-          const id = issueId(issue)
-          return (
-            <div key={id} className={'entry' + (selection === issue ? ' selected' : '')}>
-              <button
-                className="issue"
-                aria-current={selection === issue}
-                onClick={() => select(issue)}
-                onKeyDown={(e) => move(e, index)}
-              >
-                {drafts ? <FilePenLine className="dot" /> : <CircleDot className="dot" />}
-                <span className="row-body">
-                  <b title={issue.title}>{issue.title}</b>
-                  <span className="meta">
-                    <span className="repo-name" title={issue.repo}>
-                      {repoName(issue)}
+    <>
+      <section className="card list-card" aria-label="Issue 列表">
+        <header className="list-head">
+          <h2>
+            {drafts ? '已存草稿' : '候选 Issue'} <small>{items.length}</small>
+          </h2>
+          <Select
+            value={repo}
+            label="选择仓库"
+            onChange={setRepo}
+            options={[['', '全部仓库'], ...repos.map((i): [string, string] => [i.repo, repoName(i)])]}
+          />
+          <Select
+            value={sort}
+            label="排序"
+            onChange={setSort}
+            icon={<ArrowDownWideNarrow size={16} />}
+            options={[
+              ...(mixed ? [['mixed', '综合推荐'] as [string, string]] : []),
+              ['rank', '推荐分'],
+              ['recent', '最近更新'],
+              ['comments', '评论数'],
+            ]}
+          />
+        </header>
+        <div ref={ref}>
+          {rows.map((issue, index) => {
+            const id = issueId(issue)
+            const current = selection === issue && (!compact || expanded === id)
+            return (
+              <Fragment key={id}>
+                <div className={'entry' + (current ? ' selected' : '')}>
+                  <button
+                    className="issue"
+                    aria-current={compact ? undefined : current}
+                    aria-expanded={compact ? current : undefined}
+                    onClick={(event) => {
+                      select(issue)
+                      if (!compact) return
+                      setExpanded(current ? '' : id)
+                      const button = event.currentTarget
+                      // Expanding another row may also collapse the one above it.
+                      requestAnimationFrame(() =>
+                        button.scrollIntoView({ block: current ? 'nearest' : 'start' }),
+                      )
+                    }}
+                    onKeyDown={(e) => move(e, index)}
+                  >
+                    {drafts ? <FilePenLine className="dot" /> : <CircleDot className="dot" />}
+                    <span className="row-body">
+                      <b title={issue.title}>{issue.title}</b>
+                      <span className="meta">
+                        <span className="repo-name" title={issue.repo}>
+                          {repoName(issue)}
+                        </span>
+                        <span>#{issue.number}</span>
+                        {issue.demo && items.some((i) => !i.demo) && <span>演示</span>}
+                        {issue.language && <span className="list-language">{issue.language}</span>}
+                        {issue.labels.slice(0, 2).map((l) => (
+                          <Tag key={l} label={l} />
+                        ))}
+                      </span>
                     </span>
-                    <span>#{issue.number}</span>
-                    {issue.demo && items.some((i) => !i.demo) && <span>演示</span>}
-                    {issue.language && <span className="list-language">{issue.language}</span>}
-                    {issue.labels.slice(0, 2).map((l) => (
-                      <Tag key={l} label={l} />
-                    ))}
-                  </span>
-                </span>
-                <span className="issue-updated" title={dateText(issue.updatedAt)}>
-                  {issue.demo
-                    ? ''
-                    : new Date(issue.updatedAt).toLocaleDateString('zh-CN', {
-                        month: 'short',
-                        day: 'numeric',
-                      })}
-                </span>
-                <span className="comments">
-                  <MessageSquare size={14} />
-                  {issue.comments}
-                </span>
-                <ScoreRing n={score(issue, skills, profile)} />
+                    <span className="issue-updated" title={dateText(issue.updatedAt)}>
+                      {issue.demo
+                        ? ''
+                        : new Date(issue.updatedAt).toLocaleDateString('zh-CN', {
+                            month: 'short',
+                            day: 'numeric',
+                          })}
+                    </span>
+                    <span className="comments">
+                      <MessageSquare size={14} />
+                      {issue.comments}
+                    </span>
+                    <ScoreRing n={score(issue, skills, profile)} />
+                    {compact && <ChevronRight className="entry-chevron" size={16} />}
+                  </button>
+                  <SaveButton saved={!!notes[id]?.saved} onClick={() => save(issue)} />
+                </div>
+                {compact && current && children}
+              </Fragment>
+            )
+          })}
+        </div>
+        <footer className="pagination">
+          <span>
+            第 {page * pageSize + 1}–{page * pageSize + rows.length} 条，共 {items.length} 条
+          </span>
+          <button className="icon" aria-label="上一页" disabled={!page} onClick={() => go(page - 1)}>
+            <ChevronLeft />
+          </button>
+          {Array.from({ length: pages }, (_, n) =>
+            Math.abs(n - page) <= 1 || n === pages - 1 || n === 0 ? (
+              <button key={n} aria-current={n === page ? 'page' : undefined} onClick={() => go(n)}>
+                {n + 1}
               </button>
-              <SaveButton saved={!!notes[id]?.saved} onClick={() => save(issue)} />
-            </div>
-          )
-        })}
-      </div>
-      <footer className="pagination">
-        <span>
-          第 {page * pageSize + 1}–{page * pageSize + rows.length} 条，共 {items.length} 条
-        </span>
-        <button className="icon" aria-label="上一页" disabled={!page} onClick={() => go(page - 1)}>
-          <ChevronLeft />
-        </button>
-        {Array.from({ length: pages }, (_, n) =>
-          Math.abs(n - page) <= 1 || n === pages - 1 || n === 0 ? (
-            <button key={n} aria-current={n === page ? 'page' : undefined} onClick={() => go(n)}>
-              {n + 1}
-            </button>
-          ) : Math.abs(n - page) === 2 ? (
-            <span key={n}>…</span>
-          ) : null,
-        )}
-        <button
-          className="icon"
-          aria-label="下一页"
-          disabled={page >= pages - 1}
-          onClick={() => go(page + 1)}
-        >
-          <ChevronRight />
-        </button>
-      </footer>
-    </section>
+            ) : Math.abs(n - page) === 2 ? (
+              <span key={n}>…</span>
+            ) : null,
+          )}
+          <button
+            className="icon"
+            aria-label="下一页"
+            disabled={page >= pages - 1}
+            onClick={() => go(page + 1)}
+          >
+            <ChevronRight />
+          </button>
+        </footer>
+      </section>
+      {!compact && children}
+    </>
   )
 }
 

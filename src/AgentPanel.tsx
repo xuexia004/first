@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
   ArrowUp,
@@ -111,13 +111,47 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
   const controller = useRef<AbortController | null>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const dismiss = useRef<HTMLButtonElement>(null)
+  const [viewport] = useState(() => window.matchMedia('(max-width: 1009px)'))
+  const [compact, setCompact] = useState(viewport.matches)
   const choices = suggestions(focus)
+  useEffect(() => {
+    const resize = () => setCompact(viewport.matches)
+    viewport.addEventListener('change', resize)
+    resize()
+    return () => viewport.removeEventListener('change', resize)
+  }, [viewport])
+  useLayoutEffect(() => {
+    const modal = dialog.current
+    // A native modal keeps the background inert but still lets the GitHub
+    // search dialog open above Pi. Avoid triggering a phone's soft keyboard.
+    function present() {
+      if (modal?.isConnected) {
+        modal.showModal()
+        dismiss.current?.focus({ preventScroll: true })
+      } else if (!modal) {
+        input.current?.focus({ preventScroll: true })
+      }
+    }
+    const above = document.querySelector('dialog[open]')
+    if (above) above.addEventListener('close', present, { once: true })
+    else present()
+    return () => {
+      above?.removeEventListener('close', present)
+      modal?.close()
+      // Restore focus on desktop or if the native target disappeared during a resize.
+      queueMicrotask(() => {
+        if (document.activeElement === document.body && !document.querySelector('dialog[open]'))
+          document.querySelector<HTMLButtonElement>('.pi-toggle')?.focus({ preventScroll: true })
+      })
+    }
+  }, [compact])
   useEffect(() => {
     const ctrl = new AbortController()
     api<{ model: string }>('assistant', undefined, ctrl.signal)
       .then((c) => setModel(c.model))
       .catch(() => {})
-    input.current?.focus({ preventScroll: true })
     return () => {
       ctrl.abort()
       controller.current?.abort()
@@ -135,7 +169,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
     if (!el) return
     const last = el.querySelectorAll<HTMLElement>('.pi-turn')[turns.length - 1]
     el.scrollTop = busy || confirm || !last ? el.scrollHeight : Math.max(0, last.offsetTop - 15)
-  }, [turns, busy, trace, confirm])
+  }, [turns, busy, trace, confirm, compact])
   function finish(turn: Turn) {
     setTurns((prev) => [...prev.slice(-9), turn])
   }
@@ -279,8 +313,8 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
       ))}
     </div>
   )
-  return (
-    <aside className="pi-shell" aria-label="Pi 助手">
+  const content = (
+    <>
       <div className="pi-head">
         <span className="pi-orb">
           <Sparkles size={16} />
@@ -301,7 +335,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
         >
           <MessageSquarePlus />
         </button>
-        <button className="icon" title="关闭助手" aria-label="关闭助手" onClick={close}>
+        <button ref={dismiss} className="icon" title="关闭助手" aria-label="关闭助手" onClick={close}>
           <X />
         </button>
       </div>
@@ -496,6 +530,15 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
           </div>
         </form>
       </div>
+    </>
+  )
+  return compact ? (
+    <dialog ref={dialog} className="pi-shell" aria-label="Pi 助手" onCancel={close}>
+      {content}
+    </dialog>
+  ) : (
+    <aside className="pi-shell" aria-label="Pi 助手">
+      {content}
     </aside>
   )
 }

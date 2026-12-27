@@ -298,6 +298,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         request = urlsplit(self.path)
+        if request.path in ("/sitemap.xml", "/robots.txt"):
+            from backend.pages import Site
+            site = Site(f"http://127.0.0.1:{self.server.server_port}")
+            if request.path == "/sitemap.xml":
+                self.respond(200, site.sitemap().encode(), "application/xml")
+            else:
+                self.respond(200, site.robots().encode(), "text/plain")
+            return
         if request.path == "/api/session":
             self.send_json(200, {"configured": False, "user": None})
             return
@@ -387,8 +395,19 @@ class Handler(BaseHTTPRequestHandler):
             if not path.is_relative_to(DIST.resolve()) or not path.is_file():
                 raise FileNotFoundError
             content = path.read_bytes()
+            if path.name in ("index.html", "terms.html", "privacy.html"):
+                from backend.pages import Site
+                site = Site(f"http://127.0.0.1:{self.server.server_port}")
+                route = "/" if path.name == "index.html" else "/" + path.name
+                content = site.page(content.decode(), route, bool(request.query)).encode()
         except (OSError, RuntimeError, ValueError):
-            self.send_error(404)
+            error = DIST / "404.html"
+            if request.path.startswith("/api/"):
+                self.send_json(404, {"error": "找不到该接口。"})
+            elif error.is_file():
+                self.respond(404, error.read_bytes(), "text/html")
+            else:
+                self.send_error(404)
             return
         self.respond(200, content, mimetypes.guess_type(path)[0] or "application/octet-stream")
 

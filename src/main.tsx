@@ -22,7 +22,8 @@ import {
 } from 'lucide-react'
 import { Dialog, FilterDialog, ScanDialog } from './Controls'
 import { Empty, IssueDetail, IssueList, pageSize } from './IssueList'
-import { Records, Workspace } from './Workspace'
+import './pull.css'
+import './workspace.css'
 import { NoteConflict, useNotes } from './NoteSync'
 import { initialNotes, sameIssue } from './notes'
 import { demoIssues } from './demo'
@@ -54,10 +55,15 @@ import { PersonalSpace, syncLabel, type PersonalSection } from './Account'
 import { OpenTasks, Progress, activeTasks } from './Progress'
 import { batchOrder, freshBatch, useDiscovery, timeText, type Source } from './discovery'
 import './desktop.css'
+import './site.css'
+import './contrast.css'
+import './mobile.css'
 import { identity, type Identity } from './session'
 import { useAccountData } from './accountData'
 
 const showcase = import.meta.env.MODE === 'showcase'
+const Workspace = lazy(() => import('./Workspace').then(({ Workspace }) => ({ default: Workspace })))
+const Records = lazy(() => import('./Workspace').then(({ Records }) => ({ default: Records })))
 const AgentPanel = lazy(() => import('./AgentPanel'))
 
 const views = [
@@ -182,8 +188,13 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
 
   useEffect(() => {
     document.title =
-      (section ? '个人空间' : review ? review.title : views.find(([key]) => view === key)?.[2]) +
-      ' · ContribLens'
+      (section
+        ? '个人空间'
+        : review
+          ? review.title
+          : view === 'discover'
+            ? '发现适合你的 GitHub Issue'
+            : views.find(([key]) => view === key)?.[2]) + ' · ContribLens'
   }, [view, review, section])
   useEffect(() => {
     function syncRoute() {
@@ -445,6 +456,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     toast(result ? `已载入 ${result.issues.length} 条 Issue` : '已返回演示数据')
   }
   function showResults(result: SearchResult) {
+    if (window.innerWidth < 1010) setAgentOpen(false)
     showScan({ ...result, repo: '' })
   }
   function close() {
@@ -519,7 +531,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
       <header className="global">
         <div className="wrap navbar">
           <button className="brand" onClick={() => navigate('discover')}>
-            <img alt="" src="/lens.svg" />
+            <img alt="" width="35" height="35" src="/lens.svg" />
             ContribLens
           </button>
           <nav>
@@ -615,7 +627,13 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           back={() => (history.state?.fromApp ? history.back() : navigate('discover'))}
         />
       ) : review ? (
-        <>
+        <Suspense
+          fallback={
+            <main className="wrap waiting-feed" role="status">
+              正在载入工作区…
+            </main>
+          }
+        >
           <div className="wrap task-tabs">
             <OpenTasks
               tasks={tasks}
@@ -636,7 +654,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             toggle={() => save(review)}
             toast={toast}
           />
-        </>
+        </Suspense>
       ) : view === 'progress' ? (
         <Progress
           tasks={tasks}
@@ -649,12 +667,20 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           }}
         />
       ) : view === 'records' ? (
-        <Records
-          notes={notes}
-          open={showReview}
-          remove={(i) => update(i, { work: undefined, verified: undefined })}
-          exit={() => navigate('discover')}
-        />
+        <Suspense
+          fallback={
+            <main className="wrap waiting-feed" role="status">
+              正在载入贡献记录…
+            </main>
+          }
+        >
+          <Records
+            notes={notes}
+            open={showReview}
+            remove={(i) => update(i, { work: undefined, verified: undefined })}
+            exit={() => navigate('discover')}
+          />
+        </Suspense>
       ) : (
         <main className="wrap discover">
           <section className="hero">
@@ -813,6 +839,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                 <input
                   placeholder="在列表中搜索"
                   aria-label="搜索 Issue"
+                  maxLength={256}
                   value={query}
                   onChange={(e) => {
                     setQuery(e.target.value)
@@ -870,29 +897,41 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                 }}
                 open={() => showReview()}
                 drafts={view === 'drafts'}
-              />
-              <IssueDetail
-                profile={profile}
-                inProgress={!!notes[issueId(issue)]?.work && !notes[issueId(issue)]?.work?.archived}
-                key={issueId(issue)}
-                issue={
-                  issue.pending &&
-                  notes[issueId(issue)]?.issue.prCheck &&
-                  notes[issueId(issue)].issue.updatedAt === issue.updatedAt
-                    ? notes[issueId(issue)].issue
-                    : issue
-                }
-                skills={skills}
-                review={() => showReview()}
-                opening={opening === issueId(issue)}
-                resume={notes[issueId(issue)]?.work?.step}
-                drafts={view === 'drafts'}
-              />
+              >
+                <IssueDetail
+                  profile={profile}
+                  inProgress={!!notes[issueId(issue)]?.work && !notes[issueId(issue)]?.work?.archived}
+                  key={issueId(issue)}
+                  issue={
+                    issue.pending &&
+                    notes[issueId(issue)]?.issue.prCheck &&
+                    notes[issueId(issue)].issue.updatedAt === issue.updatedAt
+                      ? notes[issueId(issue)].issue
+                      : issue
+                  }
+                  skills={skills}
+                  review={() => showReview()}
+                  opening={opening === issueId(issue)}
+                  resume={notes[issueId(issue)]?.work?.step}
+                  drafts={view === 'drafts'}
+                />
+              </IssueList>
             </div>
           ) : (
             empty()
           )}
         </main>
+      )}
+      {!showcase && (
+        <footer className="wrap site-footer">
+          <span>ContribLens</span>
+          <a href="/privacy.html" target="_blank" rel="noreferrer">
+            隐私政策
+          </a>
+          <a href="/terms.html" target="_blank" rel="noreferrer">
+            条款与条件
+          </a>
+        </footer>
       )}
       {agentOpen && (
         <Suspense fallback={<aside className="pi-shell pi-loading">正在载入 Pi…</aside>}>
@@ -913,7 +952,10 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
               workspace: !!review,
             }}
             close={() => setAgentOpen(false)}
-            open={showReview}
+            open={(target, change) => {
+              if (window.innerWidth < 1010) setAgentOpen(false)
+              showReview(target, change)
+            }}
             showResults={showResults}
             preferences={() => personal('preferences')}
             onSearch={() => setModal('search')}

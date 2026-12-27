@@ -3,7 +3,6 @@ import { ArrowUpRight, ClipboardCheck, Copy, GitPullRequest, RefreshCw, RotateCc
 import { generatePR, prReminder, states, type StageProps, type Tracked, type PRWork } from './workflow'
 import { reviewDraft } from './prDraft'
 import { Select } from './SelectMenu'
-import './pull.css'
 
 function prNumber(value: string, repo: string) {
   const text = value.trim()

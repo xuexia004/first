@@ -1,12 +1,12 @@
 {
   "name": "contriblens",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "python3 dev.py",
-    "build": "tsc --noEmit && vite build",
-    "build:demo": "tsc --noEmit && vite build --mode showcase && node scripts/standalone.mjs",
+    "build": "tsc --noEmit && vite build && node scripts/check-frontend.mjs dist",
+    "build:demo": "tsc --noEmit && vite build --mode showcase && node scripts/standalone.mjs && node scripts/check-frontend.mjs showcase",
     "start": "python3 -m backend.app",
     "test": "node --experimental-strip-types --test tests/*.test.ts && python3 -m unittest discover -s tests"
   },

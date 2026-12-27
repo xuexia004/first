@@ -141,12 +141,22 @@ export function joinQuery({ text, lang, task, easy, free }: ReturnType<typeof sp
   return parts.filter((s, i) => s && (i === 0 || !(' ' + query + ' ').includes(' ' + s + ' '))).join(' ')
 }
 
+export function validRepository(value: string) {
+  return /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/(?!\.{1,2}$)[a-z0-9_.-]{1,100}$/i.test(value)
+}
+
 export async function searchIssues(query: string, signal?: AbortSignal): Promise<SearchResult> {
   if (import.meta.env?.MODE === 'showcase')
     throw Error('演示版只提供示例数据。可在列表中筛选，或让 Pi「推荐当前列表前 3 条」。')
   const q = query.trim()
   if (!q) throw Error('请输入关键词或选择筛选条件。')
   if (q.length > 256) throw Error('搜索条件总长度不能超过 256 个字符。')
+  if (/[\p{Cc}\p{Cf}]/u.test(q)) throw Error('搜索条件包含不可见控制字符，请删除后再试。')
+  // Ignore text inside quoted phrases. Parentheses may delimit grouped GitHub qualifiers.
+  for (const match of q.matchAll(/"(?:\\.|[^"\\])*"|(?:^|[\s(])-?repo:(?:"([^"]*)"|([^\s()]*))/gi)) {
+    const repo = match[1] ?? match[2]
+    if (repo !== undefined && !validRepository(repo)) throw Error('请按 repo:owner/repo 格式限定仓库。')
+  }
   const timeout = AbortSignal.timeout(35000)
   const guard = signal ? AbortSignal.any([signal, timeout]) : timeout
   try {

@@ -1,0 +1,44 @@
+:root { color-scheme:light; color:#35291e; background:#fcf9f4; font:16px/1.85 system-ui,"PingFang SC","Microsoft YaHei",sans-serif; --accent:#a33c16 }
+* { box-sizing:border-box }
+body { margin:0 }
+main,header,footer { width:min(94%,840px); margin:auto }
+header,footer,.brand { display:flex; align-items:center }
+header { justify-content:space-between; padding:21px 4px }
+a { color:var(--accent); text-underline-offset:4px }
+.brand { gap:8px; color:#35291e; font-size:23px; font-weight:780; text-decoration:none; letter-spacing:-1px }
+header>a:last-child,footer { font-size:14px }
+article { background:white; border:1px solid #e9e1d7; border-radius:22px; overflow:hidden }
+.intro { background:#ffebd3 url(/hills.svg) right bottom/auto 100% no-repeat; padding:38px 6%; position:relative; isolation:isolate }
+.intro::before { content:""; position:absolute; inset:0; background:linear-gradient(100deg,#fff0d9 13%,#fff1dded 32%,#fff1dd00 80%); z-index:-1 }
+h1,h2,p { margin:0 }
+h1 { font:700 clamp(30px,5vw,40px)/1.45 "Noto Serif CJK SC",serif }
+.intro span,.note { color:#714424; font-size:14px }
+.copy { padding:clamp(22px,5vw,45px) 6%; overflow-wrap:anywhere }
+h2 { margin:1.25em 0 .3em; font-size:20px; line-height:1.55 }
+.copy p+p { margin-top:.8em }
+ul { margin:10px 0; padding-left:1.3rem }
+li::marker { color:var(--accent) }
+li+li { margin-top:.5em }
+footer { gap:20px; justify-content:center; padding:16px 0 30px }
+footer a { padding:10px 0 }
+a:focus-visible { outline:3px solid var(--accent); outline-offset:4px }
+.primary { display:inline-block; margin-top:20px; background:#ac4119; padding:10px 24px; color:white; border-radius:26px; text-decoration:none; font-weight:650 }
+.primary:hover { background:#8a2d0b }
+.lost { margin-top:7vh }
+.lost .intro { padding-block:64px; background-size:auto 100% }
+@media(max-width:600px) {
+  header { padding:16px 6px }
+  .brand { font-size:20px; gap:5px }
+  .brand img { width:28px; height:28px }
+  .intro,.lost .intro { background-size:750px auto; padding:24px 6% 72px }
+  .intro::before { background:linear-gradient(#ffebd3 32%,#ffebd3ed 48%,#ffebd300 84%) }
+  article { border-radius:16px }
+  .copy { font-size:15px }
+}
+.metrics { overflow:auto; margin:20px 0; border-radius:10px; border:1px solid #eadfce }
+.metrics:focus-visible { outline:3px solid var(--accent) }
+table { border-collapse:collapse; width:100%; white-space:nowrap; text-align:right; font-size:14px }
+td,th { padding:9px 10px; font-variant-numeric:tabular-nums }
+th:first-child { text-align:left; position:sticky; left:0; background:white }
+thead th,thead th:first-child { background:#fcf2e5; color:#763616 }
+tbody tr { border-top:1px solid #eadfce }

@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, Check, CircleAlert, Github, ScanLine, X } from 'lucide-react'
 import { defaultFilters, type Filters, type Scan } from './model'
 import type { Issue } from './types'
+import { validRepository } from './search'
 import { Select } from './SelectMenu'
 
 export { Select }
 
 export function Dialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  // Close before React removes the node so the browser can restore focus to
+  // the opener, including the control inside an underlying Pi dialog.
+  useLayoutEffect(() => {
     const modal = ref.current!
     modal.showModal()
     return () => modal.close()
@@ -78,7 +81,7 @@ export function ScanDialog({
       .replace(/^https?:\/\/github\.com\//i, '')
       .replace(/\/$/, '')
       .replace(/\.git$/, '')
-    if (!/^[\w-]+\/[\w.-]+$/.test(fullName)) {
+    if (!validRepository(fullName)) {
       setError('请输入 owner/repo 或完整的 GitHub 仓库地址。')
       return
     }
@@ -123,6 +126,12 @@ export function ScanDialog({
             <input
               autoFocus
               disabled={busy}
+              maxLength={180}
+              autoComplete="off"
+              spellCheck={false}
+              autoCapitalize="none"
+              aria-invalid={!!error}
+              aria-describedby={error ? 'scan-error' : undefined}
               value={repo}
               onChange={(e) => {
                 setRepo(e.target.value)
@@ -148,7 +157,7 @@ export function ScanDialog({
           ))}
         </div>
         {error && (
-          <p role="alert" className="error">
+          <p id="scan-error" role="alert" className="error">
             <CircleAlert size={17} />
             {error}
           </p>

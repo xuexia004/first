@@ -92,6 +92,8 @@ export function GitHubSearch({ skills, initial, close, onResult }: SearchProps) 
               <Search />
               <input
                 id="github-query"
+                aria-invalid={!!error}
+                aria-describedby={error ? 'search-error' : undefined}
                 autoFocus
                 autoComplete="off"
                 spellCheck={false}
@@ -153,7 +155,7 @@ export function GitHubSearch({ skills, initial, close, onResult }: SearchProps) 
           {query ? <code>{query}</code> : <span>输入关键词或选择筛选条件</span>}
         </div>
         {error && (
-          <p role="alert" className="error">
+          <p id="search-error" role="alert" className="error">
             <CircleAlert size={17} />
             {error}
           </p>

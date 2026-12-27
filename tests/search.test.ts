@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { issueQuery, joinQuery, personalQuery, searchIssues, splitQuery } from '../src/search.ts'
+import {
+  issueQuery,
+  joinQuery,
+  personalQuery,
+  searchIssues,
+  splitQuery,
+  validRepository,
+} from '../src/search.ts'
 
 const prefs = ['Python', 'TypeScript', '文档']
 
@@ -28,16 +35,12 @@ test('translate concrete requests to GitHub filters without losing topic keyword
     easy: false,
     free: false,
   })
-  assert.equal(
-    issueQuery('Search GitHub: unassigned C++ bugs', prefs),
-    'no:assignee label:bug language:C++',
-  )
+  assert.equal(issueQuery('Search GitHub: unassigned C++ bugs', prefs), 'no:assignee label:bug language:C++')
   assert.equal(issueQuery('搜索网络超时问题', prefs), '网络超时问题')
 })
 
 test('keep explicit syntax and quoted phrases intact, including when reopening a search', () => {
-  const query =
-    'repo:owner/project -label:wontfix "docs" language:Go label:"good first issue" no:assignee'
+  const query = 'repo:owner/project -label:wontfix "docs" language:Go label:"good first issue" no:assignee'
   assert.equal(issueQuery('search GitHub: ' + query, prefs), query)
   assert.equal(joinQuery(splitQuery(query)), query)
   const compound = '(label:bug OR label:documentation) language:Rust'
@@ -69,4 +72,16 @@ test('discard cancelled searches even if a result was already buffered', async (
     return Response.json({ issues: [] })
   })
   await assert.rejects(searchIssues('docs', controller.signal), { name: 'AbortError' })
+})
+
+test('reject invalid names and control characters while allowing grouped and quoted search', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ issues: [] }))
+  for (const repo of ['bad', 'foo/bar/baz', 'owner/..', '-owner/x', 'foo/', '']) {
+    assert.equal(validRepository(repo), false)
+    await assert.rejects(searchIssues('repo:' + repo), /owner\/repo/)
+  }
+  await assert.rejects(searchIssues('a\u0000b'), /控制字符/)
+  assert.equal(request.mock.callCount(), 0)
+  await searchIssues('(repo:owner/project OR repo:"other/project.js") -repo:a/b "term repo:foo"')
+  assert.equal(request.mock.callCount(), 1)
 })

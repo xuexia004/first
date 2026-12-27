@@ -1,13 +1,14 @@
-"""Same-origin FastAPI service for the desktop workspace and account API."""
+"""Same-origin FastAPI service for the workspace and account API."""
 import argparse
+import asyncio
 import json
 from contextlib import asynccontextmanager, contextmanager
 
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 
 import assistant_local
 import github_search
@@ -15,6 +16,8 @@ import lab
 import server
 from backend import discovery
 from backend.accounts import install_accounts
+from backend.guard import PublicGZip, SiteFiles, install_guard
+from backend.site import install_site
 from investigation import ScanError
 
 
@@ -38,20 +41,49 @@ def capacity(slot):
         slot.release()
 
 
-async def payload(request):
-    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+def _unique_fields(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return data
+
+
+async def payload(request, path):
+    media = request.headers.getlist("content-type")
+    if len(media) != 1 or media[0].split(";")[0].strip().lower() != "application/json":
         raise ScanError(415, "请使用 application/json。")
     body = bytearray()
-    async for chunk in request.stream():
-        if len(body) + len(chunk) > server.BODY_LIMIT:
-            raise ScanError(413, "请求正文不能超过 300 KiB。")
-        body.extend(chunk)
     try:
-        data = json.loads(body.decode())
-    except (ValueError, RecursionError) as exc:
-        raise ScanError(400, "请求正文需要有效的 UTF-8 JSON。") from exc
+        async with asyncio.timeout(15):
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > server.BODY_LIMIT:
+                    raise ScanError(413, "请求正文不能超过 300 KiB。")
+                body.extend(chunk)
+        data = json.loads(body.decode(), object_pairs_hook=_unique_fields)
+        # Reject non-finite values and unpaired Unicode surrogates at the boundary.
+        json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
+    except TimeoutError as exc:
+        raise ScanError(408, "读取请求正文超时。") from exc
+    except (ClientDisconnect, ValueError, RecursionError) as exc:
+        raise ScanError(400, "请求正文需要有效的 UTF-8 JSON，字段不得重复。") from exc
     if not isinstance(data, dict):
         raise ScanError(400, "请求正文必须是 JSON 对象。")
+    allowed = {
+        "/api/agent": {"messages", "context", "tools"},
+        "/api/assistant": {"title", "description", "path", "original"},
+        "/api/lab": ({"action", "title", "number"} if data.get("action") == "example"
+                     else {"action", "path", "original", "edited", "example"}),
+    }
+    if not data.keys() <= allowed[path]:
+        raise ScanError(400, "请求包含不支持的字段。")
+    if path == "/api/assistant":
+        title = data.get("title")
+        if not isinstance(title, str) or not title.strip() or len(title) > 1024 or "\x00" in title:
+            raise ScanError(400, "请提供有效的 Issue 标题。")
+        try:
+            lab.validate_path(data.get("path"))
+        except ValueError as exc:
+            raise ScanError(400, "请指定仓库内的文件路径。") from exc
     return data
 
 
@@ -59,26 +91,13 @@ def create_app():
     app = FastAPI(lifespan=lifespan, docs_url=None, openapi_url=None, redoc_url=None)
     install_accounts(app)
 
-    @app.middleware("http")
-    async def headers(request, call_next):
-        response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store" if request.url.path.startswith("/api/") else "no-cache"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; img-src 'self' data:; font-src 'self' data:; "
-            "style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
-        )
-        return response
-
     @app.exception_handler(ScanError)
     async def scan_error(_, exc):
         return JSONResponse({"error": str(exc)}, status_code=exc.status)
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "version": "0.4.0"}
+        return {"status": "ok", "version": "0.4.1"}
 
     @app.get("/api/assistant")
     def capabilities():
@@ -95,7 +114,7 @@ def create_app():
         action = {"/api/agent": assistant_local.chat, "/api/assistant": assistant_local.propose,
                   "/api/lab": lab.run_lab}[path]
         with capacity(server.POST_SLOTS[path]):
-            data = await payload(request)
+            data = await payload(request, path)
             try:
                 return await run_in_threadpool(action, data)
             except ScanError:
@@ -141,7 +160,10 @@ def create_app():
                 return github_search.evidence(params["repo"], params["number"])
         return server.investigate(kind, **params)
 
-    app.mount("/", StaticFiles(directory=server.DIST, html=True, check_dir=False))
+    install_site(app)
+    app.add_middleware(PublicGZip, minimum_size=1000, compresslevel=5)
+    install_guard(app)
+    app.mount("/", SiteFiles(directory=server.DIST, html=True, check_dir=False))
     return app
 
 
