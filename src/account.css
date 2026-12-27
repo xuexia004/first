@@ -1,0 +1,62 @@
+.navbar .icon.preference { flex: none; margin-inline: -9px; }
+.navbar > button, .navbar nav { white-space: nowrap; }
+.navbar dialog { white-space: normal; }
+.account-details > p { margin: 0; }
+.account, .account small, .account-summary, .account-summary span, .account-details label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.account {
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+  font-weight: 650;
+  border-radius: 12px;
+  padding: 5px 7px;
+  margin-inline: -6px;
+}
+.account:hover { background: #f6eee5; }
+.account b {
+  display: grid;
+  place-items: center;
+  background: #f8e0ca;
+  color: #923f1e;
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+  font-size: 15px;
+}
+.account strong { display: block; max-width: 85px; overflow: hidden; text-overflow: ellipsis; }
+.account small { gap: 3px; font-size: 11px; color: var(--green); font-weight: 500; }
+.account.guest small { color: var(--muted); }
+.account-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; margin-top: 15px; color: var(--muted); font-size: 14px; line-height: 1.7; }
+.account-details code { background: var(--paper); padding: 10px; overflow-wrap: anywhere; }
+.account-details label { cursor: pointer; font-weight: 650; color: var(--ink); }
+.account-details input { accent-color: var(--accent); margin: 0; width: 16px; height: 16px; }
+.account-summary {
+  justify-content: space-between;
+  padding: 12px 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--green);
+}
+.account-summary span:last-child { flex: none; }
+.account-summary span:first-child { font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.account.warning small, .account-details .warning { color: var(--accent); }
+.extra-conflict pre { max-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.extra-conflict .btn + .btn { margin-left: 8px; }
+@media (max-width: 1350px) {
+  .navbar { gap: 15px; }
+  .navbar nav { margin-left: 12px; gap: 22px; }
+}
+@media (max-width: 1160px) {
+  .navbar { gap: 11px; }
+  .navbar nav { margin-left: 6px; gap: 14px; }
+  .navbar .divider { display: none; }
+  .navbar .icon.preference { margin: 0; }
+  .account strong { max-width: 62px; }
+  .account.guest svg { display: none; }
+}
+.pi-shared { font-size: 12px; color: var(--green); }

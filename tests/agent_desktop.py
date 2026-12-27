@@ -203,7 +203,7 @@ if __name__ == "__main__":
         def offline(route):
             target = route.request.url
             if target.startswith(url + "/") and (
-                not target.startswith(url + "/api/") or target == url + "/api/lab"
+                not target.startswith(url + "/api/") or target in (url + "/api/lab", url + "/api/session")
             ):
                 route.continue_()
             elif target == url + "/api/assistant":

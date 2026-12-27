@@ -1,24 +1,34 @@
-"""Run the development API privately on an ephemeral port alongside Vite."""
-
+"""Run the FastAPI development API privately on an ephemeral port alongside Vite."""
 import os
+import socket
 import subprocess
 import sys
-from http.server import ThreadingHTTPServer
+import time
 from threading import Thread
 
-from server import Handler
+import uvicorn
+
+from backend.app import create_app
 
 
 def main():
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as api:
-        Thread(target=api.serve_forever, daemon=True).start()
-        env = {**os.environ, "CONTRIBLENS_API": f"http://127.0.0.1:{api.server_port}"}
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        api = uvicorn.Server(uvicorn.Config(create_app(), access_log=False, proxy_headers=False))
+        thread = Thread(target=api.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        while not api.started:
+            if not thread.is_alive():
+                return 1
+            time.sleep(0.02)
+        env = {**os.environ, "CONTRIBLENS_API": f"http://127.0.0.1:{sock.getsockname()[1]}"}
         try:
             return subprocess.call(
-                ["node", "node_modules/vite/bin/vite.js", *sys.argv[1:]], env=env
+                ["node", "node_modules/vite/bin/vite.js", "--strictPort", *sys.argv[1:]], env=env
             )
         finally:
-            api.shutdown()
+            api.should_exit = True
+            thread.join(timeout=5)
 
 
 if __name__ == "__main__":

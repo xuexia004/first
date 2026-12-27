@@ -1,0 +1,13 @@
+# Optional override for machines that trust an organization-specific CA bundle.
+services:
+  web:
+    build:
+      secrets:
+        - pip_ca
+    environment:
+      SSL_CERT_FILE: /run/secrets/pip_ca
+    secrets:
+      - pip_ca
+secrets:
+  pip_ca:
+    file: ${CONTRIBLENS_CA_BUNDLE:?Set the absolute path to a trusted CA bundle}

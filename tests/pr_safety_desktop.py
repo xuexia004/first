@@ -145,7 +145,7 @@ if __name__ == "__main__":
             page = context.new_page()
             url = f"http://127.0.0.1:{server.server_port}/"
             page.context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url)
-                       and not route.request.url.startswith(url + "api/") else route.abort())
+                       and (not route.request.url.startswith(url + "api/") or route.request.url == url + "api/session") else route.abort())
             exercise(page, url)
         finally:
             browser.close()

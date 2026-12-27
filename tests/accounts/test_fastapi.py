@@ -1,0 +1,62 @@
+"""Keep the desktop guest APIs available after the account service is enabled."""
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+import server
+from backend.app import create_app
+
+
+class DesktopRoutes(unittest.TestCase):
+    def setUp(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (folder / "index.html").write_text("desktop", encoding="utf-8")
+        self.enterContext(patch.object(server, "DIST", folder))
+        self.enterContext(patch.dict(os.environ, {"DATABASE_URL": "", "GITHUB_CLIENT_SECRET": ""}))
+        self.client = self.enterContext(TestClient(create_app()))
+
+    def test_unconfigured_guest(self):
+        response = self.client.get("/")
+        self.assertEqual(response.text, "desktop")
+        self.assertIn("frame-ancestors 'none'", response.headers["content-security-policy"])
+        self.assertEqual(self.client.get("/api/session").json(), {"configured": False, "user": None})
+        self.assertEqual(self.client.get("/api/health").json()["status"], "ok")
+        self.assertEqual(self.client.get("/api/auth/github").status_code, 503)
+        self.assertEqual(self.client.get("/api/sync").status_code, 401)
+        self.assertEqual(self.client.get("/fake/github").status_code, 404)
+
+    def test_parameters_and_failures(self):
+        for path in ["search?q=x&q=y", "context?repo=a/b", "file?repo=a/b&ref=a&path=x&extra=1"]:
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get("/api/" + path).status_code, 400)
+        with patch("github_search.search", side_effect=server.ScanError(429, "later")):
+            response = self.client.get("/api/search?q=term")
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.json()["error"], "later")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        with patch("github_search.search", return_value={"total": 0}):
+            self.assertEqual(self.client.get("/api/search?q=x").json(), {"total": 0})
+
+    def test_legacy_routes(self):
+        with patch("server.investigate", return_value={"ok": True}) as investigate:
+            self.assertTrue(self.client.get("/api/pr?repo=a/b&number=11").json()["ok"])
+            investigate.assert_called_once_with("pr", repo="a/b", number="11")
+        with patch("server.scan", return_value={"total": 13}) as scan:
+            self.assertEqual(self.client.get("/api/scan?repo=example/project").json()["total"], 13)
+            scan.assert_called_once_with("example/project")
+        with patch("github_search.evidence", return_value={"number": 3}):
+            self.assertEqual(self.client.get("/api/evidence?repo=example/project&number=3").json()["number"], 3)
+
+    def test_bounded_json_and_capacity(self):
+        endpoint = "/api/lab"
+        self.assertEqual(self.client.post(endpoint, content="{}").status_code, 415)
+        self.assertEqual(self.client.post(endpoint, json=[]).status_code, 400)
+        self.assertEqual(self.client.post(endpoint, json={"data": "x" * server.BODY_LIMIT}).status_code, 413)
+        with patch("lab.run_lab", side_effect=ValueError("invalid")):
+            self.assertEqual(self.client.post(endpoint, json={}).status_code, 400)
+        with patch("lab.run_lab", return_value={"passed": True}):
+            self.assertTrue(self.client.post(endpoint, json={}).json()["passed"])

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { conflictFor, legacySnapshot, prefix, sameContent } from '../src/notes.ts'
+import { conflictFor, legacySnapshot, prefix, sameContent, sameIssue } from '../src/notes.ts'
 import type { Note } from '../src/model'
 
 const a = 'demo:owner/project#218'
@@ -58,4 +58,18 @@ test('an interrupted migration retains the original for a retry', () => {
   storage.setItem(legacy, '{')
   assert.throws(() => legacySnapshot(storage))
   assert.equal(storage.getItem(legacy), '{')
+})
+
+test('an unchanged JSONB round-trip does not block an open editor', () => {
+  const roundTrip = { work: { touched: 'now', step: 2 as const }, issue: first.issue, draft: first.draft }
+  assert.equal(sameContent(first, roundTrip), true)
+  assert.equal(sameContent(first, { ...roundTrip, draft: 'another device' }), false)
+})
+
+test('verified evidence survives key reordering but expires on a changed PR or comment', () => {
+  const issue = { ...first.issue, comments: 1, prs: [{ number: 19, title: 'A', url: '', state: 'open' as const }] }
+  const reordered = { prs: [{ title: 'A', number: 19, state: 'open' as const, url: '' }], comments: 1, ...first.issue }
+  assert.equal(sameIssue(issue, reordered), true)
+  assert.equal(sameIssue(issue, { ...reordered, comments: 2 }), false)
+  assert.equal(sameIssue(issue, { ...reordered, prs: [] }), false)
 })

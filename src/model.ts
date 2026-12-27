@@ -64,8 +64,14 @@ export function excerpt(issue: Issue) {
   return text || issue.body.trim().slice(0, 240) || '这条 Issue 没有附加描述。'
 }
 
+// The app remounts on each identity transition. Never reuse guest keys for an account.
+let accountScope = ''
+export function setLocalAccount(id?: string) {
+  accountScope = id ? 'account:' + id + ':' : ''
+}
+
 export function useLocal<T>(key: string, initial: T) {
-  const name = (import.meta.env.MODE === 'showcase' ? 'contriblens:showcase:v1:' : 'contriblens:v1:') + key
+  const name = (import.meta.env.MODE === 'showcase' ? 'contriblens:showcase:v1:' : 'contriblens:v1:') + accountScope + key
   const [value, set] = useState<T>(() => {
     try {
       const raw = localStorage.getItem(name)

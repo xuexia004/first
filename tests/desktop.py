@@ -144,7 +144,7 @@ if __name__ == "__main__":
             def offline_only(route):
                 target = route.request.url
                 if not target.startswith(url + "/") or (
-                    target.startswith(url + "/api/") and target != url + "/api/lab"
+                    target.startswith(url + "/api/") and target not in (url + "/api/lab", url + "/api/session")
                 ):
                     blocked.append(target)
                     route.abort()

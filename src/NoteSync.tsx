@@ -1,16 +1,29 @@
-import { useEffect, useRef, useState } from 'react'
-import { dbName, persist, readNote, sameContent, type Notes, type Conflict } from './notes'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { persist, readNote, sameContent, type Notes, type Conflict } from './notes'
 import type { Note } from './model'
+import { getRecords, type ActiveSession, type CloudRecord, type CloudStatus } from './cloudSync'
+import { replicate, resolveCloud } from './noteReplication'
 import { saveFile, stages } from './workflow'
 import './note-sync.css'
 
-export function useNotes(start: { db?: IDBDatabase; notes: Notes }) {
+export function useNotes(
+  start: { db?: IDBDatabase; notes: Notes },
+  session?: ActiveSession,
+  onRecords?: (records: CloudRecord[]) => void,
+  sharing = false,
+) {
   const { db } = start
   const channel = useRef<BroadcastChannel | null>(null)
   const [notes, set] = useState(start.notes)
   const [failed, setFailed] = useState(!db)
   const [stale, setStale] = useState('')
   const [conflicts, setConflicts] = useState<Conflict[]>([])
+  const [status, setStatus] = useState<CloudStatus>('idle')
+  const onSnapshot = useRef(onRecords)
+  onSnapshot.current = onRecords
+  const incoming = useRef<(id: string) => Promise<void>>(async () => {})
+  const cloud = useRef<{ signal: AbortSignal; run: () => Promise<void>; schedule: () => void } | null>(null)
+  const syncNow = useCallback(async () => { await cloud.current?.run() }, [])
   const current = useRef(notes)
   const pending = useRef(new Set<string>())
   const unresolved = useRef(new Set<string>())
@@ -41,6 +54,7 @@ export function useNotes(start: { db?: IDBDatabase; notes: Notes }) {
         setConflicts((list) => [...list, conflict])
       } else {
         channel.current?.postMessage(id)
+        cloud.current?.schedule()
         setStale((old) => old === id ? '' : old)
         if (sent !== current.current[id]) save(id, sent)
       }
@@ -51,7 +65,7 @@ export function useNotes(start: { db?: IDBDatabase; notes: Notes }) {
     }
     // Web Locks coalesce edits before the transaction. IndexedDB also protects
     // tabs on browsers that do not support Web Locks.
-    const op = navigator.locks ? navigator.locks.request('contriblens:notes', write) : write()
+    const op = navigator.locks ? navigator.locks.request(session ? db.name + ':notes' : 'contriblens:notes', write) : write()
     void op.catch(fail)
   }
 
@@ -73,7 +87,7 @@ export function useNotes(start: { db?: IDBDatabase; notes: Notes }) {
       const previous = current.current[id]
       try {
         const remote = await readNote(db, id)
-        if (!live || current.current[id] !== previous) return
+        if (!live || current.current[id] !== previous || unresolved.current.has(id)) return
         if (location.hash === '#review/' + encodeURIComponent(id)) {
           setStale(sameContent(remote, previous) ? '' : id)
         } else accept(id, remote)
@@ -81,7 +95,8 @@ export function useNotes(start: { db?: IDBDatabase; notes: Notes }) {
         setFailed(true)
       }
     }
-    const bus = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(dbName)
+    incoming.current = sync
+    const bus = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(db.name)
     channel.current = bus
     if (bus) bus.onmessage = (event) => { if (typeof event.data === 'string') void sync(event.data) }
     function preventLoss(event: BeforeUnloadEvent) {
@@ -97,6 +112,89 @@ export function useNotes(start: { db?: IDBDatabase; notes: Notes }) {
     }
   }, [db, route, stale])
 
+  useEffect(() => {
+    if (!session || !db) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const database = db
+    const account = session
+    let timer: number | undefined
+    let running: Promise<void> | undefined
+    let again = false
+    const seen = new Map<string, number>()
+    const blocked = (id: string) => pending.current.has(id) || unresolved.current.has(id)
+
+    async function sync() {
+      setStatus('syncing')
+      try {
+        const records = await getRecords(account, signal, sharing)
+        signal.throwIfAborted()
+        onSnapshot.current?.(records)
+        const retry = await replicate(database, account, records, signal, {
+          blocked, seen,
+          changed(id) {
+            channel.current?.postMessage(id)
+            void incoming.current(id)
+          },
+          conflict(id, conflict) {
+            if (blocked(id)) return
+            unresolved.current.add(id)
+            accept(id, conflict.local)
+            setConflicts((list) => [...list, { id, remote: conflict.incoming.value ?? undefined, cloud: conflict }])
+          },
+        })
+        signal.throwIfAborted()
+        if (retry) schedule()
+        else if (!timer) setStatus('synced')
+      } catch (error) {
+        if (signal.aborted) return
+        const offline = !navigator.onLine || error instanceof TypeError ||
+          (error instanceof DOMException && error.name === 'TimeoutError')
+        setStatus(offline ? 'offline' : 'error')
+      }
+    }
+    function run() {
+      if (running) {
+        again = true
+        return running
+      }
+      running = (async () => {
+        do {
+          again = false
+          window.clearTimeout(timer)
+          timer = undefined
+          await sync()
+        } while (again && !signal.aborted)
+        running = undefined
+      })()
+      return running
+    }
+    function schedule() {
+      if (signal.aborted) return
+      setStatus('pending')
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => void run(), 450)
+    }
+    function poll() {
+      if (!document.hidden && !running && !timer) void run()
+    }
+    cloud.current = { signal, run, schedule }
+    const interval = window.setInterval(poll, 8000)
+    window.addEventListener('online', poll)
+    window.addEventListener('focus', poll)
+    document.addEventListener('visibilitychange', poll)
+    void run()
+    return () => {
+      controller.abort()
+      cloud.current = null
+      window.clearTimeout(timer)
+      window.clearInterval(interval)
+      window.removeEventListener('online', poll)
+      window.removeEventListener('focus', poll)
+      document.removeEventListener('visibilitychange', poll)
+    }
+  }, [db, session?.csrf, session?.user.id, sharing])
+
   async function load(id: string) {
     if (!db) return
     const before = current.current[id]
@@ -107,7 +205,26 @@ export function useNotes(start: { db?: IDBDatabase; notes: Notes }) {
   }
 
   async function resolve(keepLocal: boolean) {
-    const { id, remote } = conflicts[0]
+    const { id, remote, cloud: conflict } = conflicts[0]
+    if (conflict) {
+      const client = cloud.current
+      if (!db || !client || pending.current.has(id)) return current.current[id]
+      pending.current.add(id)
+      try {
+        const applied = await resolveCloud(db, conflict, keepLocal, client.signal)
+        if (applied) channel.current?.postMessage(id)
+        unresolved.current.delete(id)
+        setConflicts((list) => list.slice(1))
+        const updated = await load(id)
+        void syncNow()
+        return updated
+      } catch {
+        if (!client.signal.aborted) setFailed(true)
+        return current.current[id]
+      } finally {
+        pending.current.delete(id)
+      }
+    }
     unresolved.current.delete(id)
     setConflicts((list) => list.slice(1))
     setStale((old) => old === id ? '' : old)
@@ -115,7 +232,8 @@ export function useNotes(start: { db?: IDBDatabase; notes: Notes }) {
     if (keepLocal) save(id, remote)
     else return load(id)
   }
-  return { notes, update, failed, stale, load, conflict: conflicts[0], resolve }
+  const cloudStatus: CloudStatus = conflicts.some((item) => item.cloud) ? 'conflict' : status
+  return { notes, update, failed, stale, load, conflict: conflicts[0], resolve, cloudStatus, syncNow }
 }
 
 function differences(note?: Note) {
@@ -141,7 +259,9 @@ export function NoteConflict({
   local,
   remote,
   resolve,
+  cloud = false,
 }: {
+  cloud?: boolean
   local?: Note
   remote?: Note
   resolve: (keepLocal: boolean) => void
@@ -153,6 +273,7 @@ export function NoteConflict({
     return () => dialog.close()
   }, [])
   const issue = (local ?? remote)!.issue
+  const sides = cloud ? ['本机', '云端'] : ['本页', '另一标签页']
   const left = differences(local)
   const right = differences(remote)
   const keys = Object.keys(left) as (keyof typeof left)[]
@@ -166,13 +287,15 @@ export function NoteConflict({
       <section>
         <h2 id="conflict-title">这条任务存在多个版本</h2>
         <p>
-          {issue.repo} #{issue.number} 在另一标签页有更新。本页改动尚未保存，请选择保留的版本。
+          {issue.repo} #{issue.number} {cloud
+            ? '在云端有更新。请选择要保留的版本。删除任务会同时移除本机的源码和日志。'
+            : '在另一标签页有更新。本页改动尚未保存，请选择保留的版本。'}
           备份含完整记录，可能包含私人日志，请勿公开。
         </p>
         <div className="note-versions">
           {[left, right].map((value, index) => (
             <article key={index}>
-              <strong>{index === 0 ? '本页' : '另一标签页'}</strong>
+              <strong>{sides[index]}</strong>
               <dl>
                 {keys.filter((k) => left[k] !== right[k]).map((k) => (
                   <div key={k}>
@@ -197,8 +320,8 @@ export function NoteConflict({
           >
             备份两个版本
           </button>
-          <button className="btn" onClick={() => resolve(true)}>保留本页版本</button>
-          <button className="btn primary" onClick={() => resolve(false)}>使用另一标签页版本</button>
+          <button className="btn" onClick={() => resolve(true)}>保留{sides[0]}版本</button>
+          <button className="btn primary" onClick={() => resolve(false)}>使用{sides[1]}版本</button>
         </footer>
       </section>
     </dialog>

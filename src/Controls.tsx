@@ -239,6 +239,7 @@ export function Preferences({
           <button
             key={s}
             aria-pressed={chosen.includes(s)}
+            disabled={chosen.length >= 50 && !chosen.includes(s)}
             onClick={() => set(chosen.includes(s) ? chosen.filter((v) => v !== s) : [...chosen, s])}
           >
             {chosen.includes(s) && <Check size={15} />}
@@ -251,7 +252,7 @@ export function Preferences({
         onSubmit={(e) => {
           e.preventDefault()
           const t = typed.trim()
-          if (t && !chosen.some((x) => x.toLowerCase() === t.toLowerCase())) set([...chosen, t])
+          if (chosen.length < 50 && t && !chosen.some((x) => x.toLowerCase() === t.toLowerCase())) set([...chosen, t])
           setTyped('')
         }}
       >
@@ -264,7 +265,7 @@ export function Preferences({
             onChange={(e) => setTyped(e.target.value)}
           />
         </span>
-        <button className="btn" disabled={!typed.trim()}>
+        <button className="btn" disabled={!typed.trim() || chosen.length >= 50}>
           添加
         </button>
       </form>

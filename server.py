@@ -55,7 +55,7 @@ class GitHub:
             headers={
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
-                "User-Agent": "ContribLens/0.2",
+                "User-Agent": "ContribLens/0.3",
             },
         )
         try:
@@ -297,6 +297,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         request = urlsplit(self.path)
+        if request.path == "/api/session":
+            self.send_json(200, {"configured": False, "user": None})
+            return
         if request.path in ("/api/lab", "/api/agent"):
             self.send_json(405, {"error": "仅支持 POST 请求。"})
             return

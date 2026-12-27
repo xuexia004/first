@@ -28,7 +28,10 @@ import type { SearchResult } from './search'
 import { contributionTools, guidedPlan, localPlanner, type Focus, type Findings } from './tasks'
 import { runPi, type Trace } from './pi'
 
+import type { AccountData, Turn } from './accountData'
+
 type Props = {
+  conversation?: ReturnType<AccountData['conversation']>
   focus: Focus
   close: () => void
   open: (i: Issue, change?: Partial<Note>) => void
@@ -36,7 +39,6 @@ type Props = {
   onSearch: () => void
   preferences: () => void
 }
-type Turn = { q: string; answer: string; trace: Trace[]; error?: boolean; mode: string }
 type Suggestion = [string, LucideIcon]
 const showcase = import.meta.env.MODE === 'showcase'
 const discovery: Suggestion[] = [
@@ -90,10 +92,12 @@ function Steps({ steps }: { steps: Trace[] }) {
     </div>
   )
 }
-export default function AgentPanel({ focus, open, close, showResults, onSearch, preferences }: Props) {
+export default function AgentPanel({ conversation, focus, open, close, showResults, onSearch, preferences }: Props) {
   const { issue, skills, note } = focus
   const context = issue ? issueId(issue) : 'overview'
-  const [turns, setTurns, storageError] = useLocal<Turn[]>('pi:' + context, [])
+  const [local, setLocal, storageError] = useLocal<Turn[]>('pi:' + context, [])
+  const turns = conversation?.turns ?? local
+  const setTurns = conversation?.setTurns ?? setLocal
   const [current, setCurrent] = useState<{ data: Findings; base: string }>()
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState('')
@@ -281,6 +285,7 @@ export default function AgentPanel({ focus, open, close, showResults, onSearch, 
           <Sparkles size={16} />
         </span>
         <h2>Pi 助手</h2>
+        {conversation && <small className="pi-shared">云端对话</small>}
         <button
           className="icon"
           disabled={!!busy}

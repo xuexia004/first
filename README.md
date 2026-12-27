@@ -1,4 +1,4 @@
-# ContribLens v0.2.0
+# ContribLens v0.3.0
 
 ContribLens 是面向桌面浏览器的开源贡献工作台。你可以发现 GitHub Issue、核对已有工作、调查源码、制作单文件补丁、记录回归结果，再准备和跟进 PR。**留言、提交代码、推送分支和发布 PR 均由你完成。**
 
@@ -10,18 +10,66 @@ ContribLens 是面向桌面浏览器的开源贡献工作台。你可以发现 G
 
 ## 启动完整版
 
-**下载包**含 `dist/index.html` 时，只需 Python 3.11+。在解压目录运行 `python3 server.py`（Windows 可用 `py server.py`），打开 <http://127.0.0.1:3000>。可用 `python3 server.py --host 127.0.0.1 --port 3100` 更换端口。
+### 用 Docker Compose 运行
 
-**源码开发**需要 Node.js 22.19+ 或 24、npm 和 Python 3.11+。在项目根目录运行以下命令，打开 Vite 显示的地址。开发命令会同时启动 Python API，后端只用标准库。
+下载包已有 `dist/`。从源码开发时，先用 Node.js 22.19+ 或 24 执行 `npm ci` 和 `npm run build`。安装 Docker Compose v2 后，在项目根目录用 Python 3.11+ 初始化配置。
 
 ```sh
-npm ci
-npm run dev
+python3 scripts/init_compose.py
+docker compose up -d --build --wait
 ```
+
+打开 <http://127.0.0.1:3000>。首次启动会生成 PostgreSQL 17 数据卷，执行 Alembic 迁移并向受限应用角色授权。数据库不映射主机端口，网页仅绑定本机。已有 `.env` 时跳过初始化脚本。若端口被占用，在 `.env` 中修改 `APP_PORT` 后重新启动。请单独保管数据库密码。执行 `docker compose down` 保留数据卷，带 `-v` 会删除数据。更换 PostgreSQL 管理员密码时需同步更新数据库本身，修改环境变量不会重置已有数据卷。
+
+若网络使用自定义 TLS 根证书，构建或查询 GitHub 出现证书错误，可以提供受信任的完整 CA 证书包。以下命令同时将其挂载到依赖安装步骤和运行时。保持 TLS 校验开启，勿把私钥放进该文件。
+
+```sh
+export CONTRIBLENS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+docker compose -f compose.yaml -f deploy/compose.ca.yaml up -d --build --wait
+```
+
+### 启用 GitHub 登录
+
+未配置 OAuth 时可用游客模式。要在两台设备上同步，需要两台设备访问同一个后端。共享部署应把本地端口置于 HTTPS 反向代理后，并使用固定域名。
+
+1. 在 [GitHub OAuth Apps](https://github.com/settings/applications/new) 创建应用。Homepage URL 填网站源地址，例如 `http://127.0.0.1:3000`，Authorization callback URL 填 `http://127.0.0.1:3000/api/auth/github/callback`。换成线上站点时，两项都需替换为真实 HTTPS 地址。
+2. 将 `GITHUB_CLIENT_ID` 和 `GITHUB_CLIENT_SECRET` 写入本机 `.env` 或部署平台的后端密钥配置。设置 `APP_ORIGIN` 为浏览器访问的精确源地址，包含非默认端口，末尾不加斜杠。Compose 留空时使用本机地址和 `APP_PORT`。不要将密钥写入前端、提交仓库或发到聊天中。
+3. 运行 `docker compose up -d --wait`。点击「GitHub 登录」，授权后核对右上角账号和同步状态。授权仅用于读取 GitHub 数字 ID 与登录名，不申请仓库写权限，不持久化 GitHub 访问令牌。
+4. 进入「账户与同步」即可手动同步、设置 Pi 对话同步或退出当前浏览器的会话。退出后可继续编辑原游客草稿。其他设备需单独退出。
+
+使用 GitHub 授权码流程、一次性 state、PKCE、HttpOnly 会话 Cookie 与写请求来源检查。授权尝试 10 分钟有效，会话 7 天有效。线上启用 Secure Cookie。请为代理配置 HTTPS、请求限流、超时、数据库备份及恢复演练，避免将查询参数、Cookie、请求体或令牌写入访问日志。尤其要限制登录入口、GitHub 查询和模型端点。服务健康检查 `/api/health` 仅指示 HTTP 进程状态。
+
+### 同步范围
+
+| 数据 | 游客 | 登录后 |
+| --- | --- | --- |
+| 偏好、收藏、公开 Issue 快照、核对进度、英文草稿、调查摘要、PR 草稿和跟进 | 此浏览器 | 按 GitHub 账号同步 |
+| Pi 问答 | 此浏览器 | 每台设备默认关闭。开启后进入独立云端会话，每个上下文最多 10 轮问答，不迁移原有本机对话 |
+| 最近搜索、源码副本、补丁、运行命令、原始输出、验证详情、旧版未分离的 PR 正文 | 此浏览器 | 不加入账号同步，换设备后重新载入并验证 |
+
+登录不会上传游客记录。关闭 Pi 同步会恢复本机对话，已有云端对话仍保留。若要删除某条云端会话，在开启同步时进入对应 Issue，点击「清空当前对话」并等待同步完成。不要将私有信息写入问答或手填的同步字段。源码检查和模型请求的处理范围另见下方。
+
+编辑会先在本机保存。在线时自动同步，窗口可见时约每 8 秒检查更新，网络恢复或切回页面会重试。离线期间已打开的工作区可以继续编辑，重新打开时需要联网确认登录身份。两端同时修改同一任务时可下载两个版本并选择其一。偏好和 Pi 对话的冲突在「账户与同步」里处理。单条同步请求上限 512 KiB，单账号上限 4,096 个键及 32 MiB 内容。删除后保留空值和版本号，防止旧设备重新写回已删除的内容。
+
+账号和游客使用独立的浏览器存储空间。退出登录会撤销当前浏览器会话并保留按账号区分的缓存和未上传修改。能访问浏览器配置文件的人仍可能读取这些数据。请只在可信设备上使用，公用电脑上应在确认同步及备份后清除站点数据。
+
+### 不使用 Docker 的开发方式
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+npm ci
+npm run dev -- --host 127.0.0.1
+```
+
+Vite 将 `/api` 代理到本机 FastAPI。若启用账号，启动前在进程环境中提供 `DATABASE_URL`、`APP_ORIGIN`、`GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`。此方式不会自动读取 Compose 的 `.env`。开发地址通常为 `http://127.0.0.1:5173`，需同步调整 OAuth 回调。数据库 URL 支持 `postgresql://` 和 `postgresql+psycopg://`。先用迁移角色执行 `alembic upgrade head`，再把 `DATABASE_URL` 切换到无超级用户和 BYPASSRLS 权限的应用角色。最小授权见 `deploy/bootstrap.py`。应用按会话所属用户过滤，同时在 PostgreSQL 事务内设置行级安全策略所用的用户 ID。
+
+使用构建好的页面时运行 `python -m backend.app --port 3000` 或 `npm start`。只想在单机以游客身份查询真实仓库时，下载包仍支持 Python 标准库入口 `python3 server.py`，该入口不启用账号。
 
 ## 找到适合你的 Issue
 
-1. 在右上角头像的「推荐偏好」选择技术栈和贡献方向，也可添加自己常用的标签。默认偏好为 Python、TypeScript、文档。
+1. 点击右上角的「推荐偏好」图标，选择技术栈和贡献方向，也可添加自己常用的标签。默认偏好为 Python、TypeScript、文档。
 2. **手动搜索**　点击「GitHub 搜索」，输入关键词，选择语言、任务方向、新手友好或未指派，也可以直接输入 GitHub 搜索条件，例如 `MCP language:Python label:"good first issue" no:assignee`。点击「套用我的偏好」可预填条件。旁边的「在列表中搜索」只筛选已加载的内容。
 3. **请 Pi 查找**　打开「Pi 助手」，选择「按偏好搜索 GitHub」或输入「帮我找适合新手的 Python 文档 Issue」。偏好搜索用第一种已知语言和一个任务标签缩小范围，默认限定未指派。当前最多取 12 条开放 Issue，再按全部偏好重排。Pi 推荐其中最多 3 条，排除已知已指派或已有相关 PR 的任务。排名只反映本次结果窗口。
 4. 查看匹配项和分值。技术栈与标签匹配最高 40 分，缺少精确匹配时标题或仓库名中的相关关键词可得 24 分。任务类型和参与指引各占 30 分。选中搜索结果后，点「核实并进入工作区」获取最新仓库语言、负责人、PR 和讨论。搜索结果需进一步核实。新证据可能改变推荐分或分类。
@@ -60,7 +108,7 @@ npm run dev
 
 ## 参与真实项目
 
-1. 点击右上角头像设置「推荐偏好」，再用「扫描仓库」输入公开仓库名（如 `modelcontextprotocol/python-sdk`）或 GitHub 仓库网址。按关键词、标签和语言筛选，可收藏候选 Issue。推荐分由技术栈匹配、任务类型、参与指引三项本地规则组成，上限分别为 40、30、30 分。
+1. 点击右上角滑杆图标设置「推荐偏好」，再用「扫描仓库」输入公开仓库名（如 `modelcontextprotocol/python-sdk`）或 GitHub 仓库网址。按关键词、标签和语言筛选，可收藏候选 Issue。推荐分由技术栈匹配、任务类型、参与指引三项本地规则组成，上限分别为 40、30、30 分。
 2. 对照 GitHub 原文核实三项证据后逐项勾选。工作台交叉检查时间线与最近更新的最多 100 个开放 PR，展示明确引用，单列相似标题。标题相似、查询不完整、暂未发现引用均不能保证无人处理。匹配分与任务状态独立。认领前请点击「刷新证据」，结果变化会清除旧勾选并保留草稿。英文留言来自模板，请按项目规范修改并自行发布。
 3. 在「源码调查」点击「查找相关源码」。工作台按 Issue 关键词排列默认分支指定提交的候选路径，最多显示 5,000 条。阅读贡献指南，点击行号定位原文，选择「设为修改目标」。每次处理一个已有的 UTF-8 文本文件，读取上限 100 KiB。建议用英文填写调查结论与修改计划，它会进入 PR 正文。
 4. 在「复现与修改」展开「如何取得相同版本的源码」，按提示检出对应提交。在项目环境复现问题，记录命令和现象。编辑文件、生成补丁并审阅差异，下载 `contriblens.patch`。静态检查包含变更、冲突标记、常见凭证格式，以及 Python、JSON、TOML 的语法检查。网页不会执行仓库代码。
@@ -113,7 +161,7 @@ CLI 从 `HEAD` 导出普通文件，忽略未提交修改，在两个独立的�
 在运行 Python 服务的机器上启动 Ollama，并用 `ollama list` 确认已安装的模型。以类 Unix 终端和已构建的应用为例，将下列模型名替换成实际名称。
 
 ```sh
-CONTRIBLENS_OLLAMA_MODEL=qwen2.5-coder:7b python3 server.py
+CONTRIBLENS_OLLAMA_MODEL=qwen2.5-coder:7b python3 -m backend.app
 ```
 
 请使用支持结构化 JSON 输出的本地模型。Pi 的本机模型模式会把最近对话、当前任务摘要、偏好和工具输出交给运行服务的机器上的 Ollama（`127.0.0.1:11434`）。模型可以看到搜索结果、源码片段和贡献指南节选。生成真实代码建议时，另将 Issue 标题、描述节选、路径和所选文件原文交给同一服务。原文限 24,000 字符。建议需人工采纳，再检查差异和测试结果。未配置模型时可直接编辑。
@@ -121,10 +169,10 @@ CONTRIBLENS_OLLAMA_MODEL=qwen2.5-coder:7b python3 server.py
 ## 数据与边界
 
 - 真实扫描通过 `api.github.com` 匿名读取最近更新的最多 120 条开放记录，排除 PR 后最多返回 15 条 Issue。每条最多检查 200 个时间线事件，展示最近 3 条留言。匿名限额通常为每个出口 IP 每小时 60 次请求，源码调查和 PR 刷新也会消耗配额。
-- 最近扫描或搜索、偏好、Pi 对话、收藏、草稿、源码副本和验证记录保存在当前浏览器的 IndexedDB 与本地存储中。不同端口不共享，清除站点数据会删除记录。搜索条件会发送给 GitHub，勿输入密钥或私人信息。验证命令、原始输出和跳过原因不会自动进入真实项目的 PR 正文、预填链接或常规导出文件。原始记录仍保存在此浏览器。公开摘要、调查计划及手写内容需自行脱敏，工作记录导出会包含补丁和备忘。链接里可能包含完整 PR 正文。
+- 浏览器本地数据存放于 IndexedDB 和 localStorage。清除站点数据会删除游客记录、本地证据和未同步修改，已上传的账号数据仍会保留。搜索条件会发送给 GitHub，勿输入密钥或私人信息。验证命令、原始输出和跳过原因不会自动进入真实项目的 PR 正文、预填链接或常规导出文件。原始记录仍保存在此浏览器。公开摘要、调查计划及手写内容需自行脱敏，工作记录导出会包含补丁和备忘。链接里可能包含完整 PR 正文。
 - 验证变化后，工作台会重置审批，更新可识别的验证段，并尽量保留手写说明。无法合并的旧稿会保留在本机，请核对差异后再批准。只有用户在 GitHub 上确认才会真正发布。
 - 首次打开会把旧的任务记录逐条迁移。升级前请退出仍运行旧版的标签页。每条任务单独保存。同一任务出现并发编辑时，可备份两个版本，再选择要保留的版本。冲突备份包含完整私有记录，请勿分享。版本核对与写入使用同一个 IndexedDB 事务。浏览器提供 Web Locks 时还会合并排队中的编辑。
-- 完整版的源码检查会把原文和修改稿发到运行 Python 的机器上。使用共享服务器时请先了解其隐私策略。内置 Python 服务默认仅供本机使用，未提供多租户认证和托管模型配额。
+- 完整版的源码检查会把原文和修改稿发到运行 Python 的机器上。使用共享服务器时请先了解其隐私策略。GitHub 账号用于数据同步，游客也能使用扫描、检查和已配置的模型服务。共享部署需另外配置使用配额。
 
 ## 测试与构建
 
@@ -133,6 +181,21 @@ CONTRIBLENS_OLLAMA_MODEL=qwen2.5-coder:7b python3 server.py
 运行 `python3 tests/agent_desktop.py /usr/bin/chromium` 可检查助手的补丁审批、对话隔离、工具回合和搜索核实。此测试模拟 Ollama 与 GitHub，无需模型或网络。
 
 
+### 账号与数据库验收
+
+使用**专用测试数据库**，先设置 `DATABASE_URL` 并执行 `alembic upgrade head`。浏览器验收会写入随机测试用户及样例记录。测试进程临时替换 GitHub 授权页面、令牌交换和模型响应，实际运行 FastAPI、PostgreSQL、Pi 工具和 Chromium，不需要真实 OAuth 密钥。替身不包含在部署镜像里。
+
+```sh
+python -m pip install playwright
+alembic check
+TEST_DATABASE_URL="$DATABASE_URL" python -m unittest discover -s tests/accounts -v
+python -B tests/accounts/run_journey.py /usr/bin/chromium /tmp/contriblens-qa
+python -B tests/accounts/conflict_journey.py /usr/bin/chromium /tmp/contriblens-qa
+python -B tests/accounts/privacy_journey.py /usr/bin/chromium /tmp/contriblens-qa
+```
+
+将 Chromium 路径换成本机安装位置。设置 `TEST_RLS_ROLE=1` 可额外检查受限数据库角色的行级安全策略。该用例需测试管理员能创建临时角色并切换角色，测试结束后回滚。
+
 ## 发布公开演示站
 
 使用 Node.js 22.19+ 或 24 执行 `npm ci` 和 `npm run build:demo`。将单个文件 `showcase/index.html` 发布到静态 HTTPS 站点即可，支持子目录。该文件内含字体、插图、脚本和第三方许可。完整版构建目录 `dist/` 依赖 Python API。
@@ -140,15 +203,15 @@ CONTRIBLENS_OLLAMA_MODEL=qwen2.5-coder:7b python3 server.py
 也可在项目根目录将演示站部署到 Docker。镜像中仅添加演示 HTML 和 Nginx 配置，使用非特权用户，容器健康检查直接读取首页。
 
 ```sh
-docker build -f deploy/Dockerfile -t contriblens:0.2.0 .
-docker run -d --name contriblens-v02 --restart unless-stopped \
+docker build -f deploy/Dockerfile -t contriblens:0.3.0 .
+docker run -d --name contriblens-v03 --restart unless-stopped \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL \
-  --security-opt no-new-privileges -p 3100:3100 contriblens:0.2.0
+  --security-opt no-new-privileges -p 3100:3100 contriblens:0.3.0
 ```
 
 容器监听 3100，外部访问还需对应的托管入口和 HTTPS 证书。网站根路径为 `/`，探活地址为 `/healthz`。更新时可先把新镜像部署到备用端口，通过验收后再切换入口，保留上一版镜像以便回滚。
 
-### v0.2 浏览器验收
+### 桌面浏览器回归
 
 在完整版构建后，运行以下用例。最后一项针对上面部署的独立演示站。需要 Python Playwright 和 Chromium。
 

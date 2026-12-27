@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client'
 import {
   Bookmark,
   CheckCircle2,
-  ChevronDown,
   Compass,
   FilePenLine,
   GitPullRequest,
@@ -20,15 +19,15 @@ import { Dialog, FilterDialog, Preferences, ScanDialog } from './Controls'
 import { Empty, IssueDetail, IssueList, pageSize } from './IssueList'
 import { Records, Workspace } from './Workspace'
 import { NoteConflict, useNotes } from './NoteSync'
-import { initialNotes } from './notes'
+import { initialNotes, sameIssue } from './notes'
 import { demoIssues } from './demo'
 import { category } from './recommend'
 import {
   defaultFilters,
-  defaultSkills,
   filterIssues,
   issueId,
   score,
+  setLocalAccount,
   statuses,
   statusKeys,
   useLocal,
@@ -45,6 +44,10 @@ import { api } from './workflow'
 import type { SearchResult } from './search'
 import './style.css'
 import './agent.css'
+import './account.css'
+import { Account } from './Account'
+import { identity, type Identity } from './session'
+import { useAccountData } from './accountData'
 
 const showcase = import.meta.env.MODE === 'showcase'
 const AgentPanel = lazy(() => import('./AgentPanel'))
@@ -57,7 +60,7 @@ const views = [
 ] as const
 const icons = { investigate: CheckCircle2, discuss: MessagesSquare, active: GitPullRequest }
 
-function App({ initial }: { initial: Awaited<ReturnType<typeof initialNotes>> }) {
+function App({ initial, account }: { account: Identity; initial: Awaited<ReturnType<typeof initialNotes>> }) {
   const [last, setLast, scanError] = useLocal<Scan | null>('last', null)
   const [demo, setDemo] = useLocal('demo', true)
   const [view, setView] = useState<View>('discover')
@@ -77,9 +80,11 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof initialNotes>> })
   const [opening, setOpening] = useState('')
   const pending = useRef<AbortController | null>(null)
   const [notice, setNotice] = useState('')
-  const sync = useNotes(initial)
+  const data = useAccountData(account.session)
+  const sync = useNotes(initial, account.session, data.onRecords, data.sharing)
+  useEffect(() => { if (account.message) toast(account.message) }, [account.message])
   const { notes, update: setNotes, failed: noteError, conflict } = sync
-  const [skills, setSkills, skillError] = useLocal('skills', defaultSkills)
+  const { skills, saveSkills: setSkills, failed: skillError } = data
   const routeIssue = useCallback(() => {
     if (!location.hash.startsWith('#review/')) return null
     const candidates = [
@@ -192,7 +197,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof initialNotes>> })
           if (i.pending || !i.prCheck || issueId(i) !== issueId(target))
             throw Error('核实结果不完整，请刷新后重试。')
           if (reload) {
-            const changed = JSON.stringify(target) !== JSON.stringify(i)
+            const changed = !sameIssue(target, i)
             toast(changed ? '证据有更新，请重新核对。' : '已重新查询，证据没有变化。')
           }
           showReview(i, change)
@@ -211,7 +216,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof initialNotes>> })
       setLast(
         (r) => r && { ...r, issues: r.issues.map((i) => (issueId(i) === issueId(target) ? target : i)) },
       )
-    const changed = old && JSON.stringify(old.issue) !== JSON.stringify(target)
+    const changed = old && !sameIssue(old.issue, target)
     update(target, {
       ...(changed ? { verified: [] } : {}),
       ...change,
@@ -278,7 +283,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof initialNotes>> })
             next[key] = {
               ...n,
               issue: i,
-              verified: JSON.stringify(n.issue) === JSON.stringify(i) ? n.verified : [],
+              verified: sameIssue(n.issue, i) ? n.verified : [],
             }
         }
         return next
@@ -380,14 +385,15 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof initialNotes>> })
           </button>
           <span className="divider" />
           <button
-            className="user"
+            className="icon preference"
             title="推荐偏好"
             aria-label="推荐偏好"
             onClick={() => setModal('preferences')}
           >
-            <span>XL</span>
-            <ChevronDown size={15} />
+            <SlidersHorizontal />
           </button>
+          {!showcase && <Account identity={account} data={data} status={noteError ? 'error' : sync.cloudStatus}
+            syncNow={sync.syncNow} />}
         </div>
       </header>
       {(noteError || skillError || scanError) && (
@@ -397,6 +403,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof initialNotes>> })
       )}
       {conflict && (
         <NoteConflict
+          cloud={!!conflict.cloud}
           local={notes[conflict.id]}
           remote={conflict.remote}
           resolve={async (keepLocal) => {
@@ -408,7 +415,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof initialNotes>> })
       )}
       {review && sync.stale === issueId(review) && !conflict && (
         <p className="note-stale" role="status">
-          另一标签页已更新当前任务。继续编辑时可对比两个版本。
+          另一标签页{account.session && '或设备'}已更新当前任务。继续编辑时可对比两个版本。
           <button className="text-btn" onClick={async () => setReview((await sync.load(sync.stale))?.issue ?? null)}>
             载入最新版本
           </button>
@@ -454,7 +461,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof initialNotes>> })
               {discover && !scan && (
                 <>
                   <b>{repos.length}</b> 个仓库 · <b>{collection.length}</b> 条示例 Issue
-                  <span className="demo-mark">v0.2 · 演示数据</span>
+                  <span className="demo-mark">v0.3 · 演示数据</span>
                 </>
               )}
               {discover && scan?.query && (
@@ -495,7 +502,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof initialNotes>> })
               {!discover &&
                 (view === 'saved'
                   ? `已收藏 ${collection.length} 条 Issue，随时继续调查。`
-                  : `共 ${collection.length} 份本地草稿，发布前请核对最新讨论。`)}
+                  : `共 ${collection.length} 份草稿，发布前请核对最新讨论。`)}
             </div>
           </section>
           <div className="toolbar">
@@ -521,7 +528,7 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof initialNotes>> })
                 })}
               </div>
             ) : (
-              <h2>{view === 'saved' ? '已收藏的 Issue' : '本地草稿'}</h2>
+              <h2>{view === 'saved' ? '已收藏的 Issue' : '英文草稿'}</h2>
             )}
             <div className="tools">
               {discover && !showcase && (
@@ -609,7 +616,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof initialNotes>> })
       {agentOpen && (
         <Suspense fallback={<aside className="pi-shell pi-loading">正在载入 Pi…</aside>}>
           <AgentPanel
-            key={focus ? issueId(focus) : view}
+            key={(data.sharing ? 'cloud:' : 'local:') + (focus ? issueId(focus) : view)}
+            conversation={data.conversation(focus ? issueId(focus) : 'overview')}
             focus={{
               issue: focus,
               note: focus ? notes[issueId(focus)] : undefined,
@@ -698,6 +706,8 @@ function App({ initial }: { initial: Awaited<ReturnType<typeof initialNotes>> })
   )
 }
 
-void initialNotes().then((initial) => {
-  createRoot(document.getElementById('root')!).render(<App initial={initial} />)
+void identity().then(async (account) => {
+  setLocalAccount(account.session?.user.id)
+  const initial = await initialNotes(account.session?.user.id)
+  createRoot(document.getElementById('root')!).render(<App account={account} initial={initial} />)
 })

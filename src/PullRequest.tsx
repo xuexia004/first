@@ -146,7 +146,7 @@ export function PullRequest(props: StageProps) {
         <div className="pr-heading">
           <GitPullRequest />
           <h2>PR 草稿</h2>
-          <span>{issue.demo ? '本地演示' : '本地保存'}</span>
+          <span>{issue.demo ? '模拟演练' : '尚未发布'}</span>
         </div>
         <div className="pr-pad">
           <div className="pr-line">
@@ -352,10 +352,10 @@ export function PullRequest(props: StageProps) {
                       comments: 0,
                     },
                   })
-                  toast('已创建本地演示记录，未发布到 GitHub。')
+                  toast('已创建演示记录，未发布到 GitHub。')
                 }}
               >
-                {tracked ? '已模拟提交 · 仅本地' : '模拟提交 PR'}
+                {tracked ? '已模拟提交 · 未发布' : '模拟提交 PR'}
               </button>
             ) : (
               <>
@@ -492,7 +492,7 @@ export function PullRequest(props: StageProps) {
             <label className="pr-memo">
               维护者反馈与跟进备忘
               <textarea
-                placeholder="记录修改意见和下一步，仅保存在本地"
+                placeholder="记录修改意见和下一步，请勿填写敏感信息"
                 value={pr.memo ?? ''}
                 onChange={(e) => save({ memo: e.target.value })}
               />
