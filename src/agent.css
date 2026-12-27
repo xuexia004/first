@@ -1,0 +1,621 @@
+/* Keep the contribution surface visible beside Pi on wide desktops. */
+:root {
+  --pi-width: clamp(365px, 28.5vw, 425px);
+  --header-size: 77px;
+}
+@media (max-height: 930px) {
+  :root {
+    --header-size: 70px;
+  }
+}
+@media (max-height: 851px) {
+  :root {
+    --header-size: 64px;
+  }
+}
+@media (max-height: 755px) {
+  :root {
+    --header-size: 60px;
+  }
+}
+@media (max-width: 1260px) {
+  .navbar {
+    gap: 15px;
+  }
+  .navbar nav {
+    margin-left: 18px;
+    gap: 22px;
+  }
+  .toolbar .tabs {
+    gap: 2px;
+  }
+  .toolbar .tabs button {
+    gap: 6px;
+    font-size: 14px;
+    padding-inline: 10px;
+  }
+  .tools {
+    gap: 7px;
+  }
+  .tools .search {
+    width: 185px;
+  }
+}
+@media (max-width: 1130px) {
+  .navbar nav {
+    margin-left: 10px;
+    gap: 17px;
+  }
+  .navbar nav button {
+    gap: 5px;
+    font-size: 14px;
+  }
+  .navbar .divider {
+    display: none;
+  }
+  .navbar .scan {
+    padding: 0 13px;
+  }
+}
+.pi-toggle,
+.pi-head,
+.pi-controls,
+.pi-by,
+.pi-context,
+.pi-profile,
+.pi-controls button,
+.pi-more,
+.pi-trace span,
+.pi-choices button,
+.pi-quick button,
+.pi-issue > span {
+  display: flex;
+  align-items: center;
+}
+.pi-toggle {
+  height: 40px;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #8c381b;
+  padding: 0 14px 0 9px;
+  border: 1px solid #efc6a8;
+  border-radius: 28px;
+  background: linear-gradient(110deg, #fff3e5, #fffaf5);
+  white-space: nowrap;
+}
+.pi-toggle:hover,
+.pi-toggle[aria-expanded='true'] {
+  background: #ffe8d3;
+  border-color: #e59965;
+}
+.pi-orb {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 24px;
+  aspect-ratio: 1;
+  flex: none;
+  color: #fff;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 29% 15%, #ffca74, transparent 50%),
+    linear-gradient(145deg, #ff914a 17%, #c33f1d 67%, #fc9650);
+  box-shadow:
+    inset 0 -1px 2px #a532143b,
+    0 2px 5px #a5361733;
+}
+.pi-orb svg {
+  fill: #fff9;
+}
+.pi-head .pi-orb {
+  width: 29px;
+}
+.stats .query-edit {
+  display: block;
+  max-width: 22vw;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  margin: 0 10px 0 0;
+  white-space: nowrap;
+}
+.query-edit svg {
+  margin-right: 6px;
+}
+body:has(.pi-shell) .global {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+}
+.pi-shell {
+  position: fixed;
+  right: 14px;
+  top: calc(var(--header-size) + 14px);
+  bottom: 14px;
+  width: var(--pi-width);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(160deg, #fff8ed 0%, #fffdf9 19%, #fff 48%, #fffdf9);
+  border: 1px solid #e9dacb;
+  border-radius: 21px;
+  overflow: hidden;
+  box-shadow:
+    0 14px 55px #4c280c21,
+    0 2px 7px #41240809;
+  font-size: 14px;
+  animation: pi-open 0.22s ease-out;
+}
+@media (min-width: 1010px) {
+  body:has(.pi-shell) main.wrap {
+    width: min(calc(100% - var(--pi-width) - 68px), 1420px);
+    margin-left: max(28px, calc((100vw - var(--pi-width) - 1460px) / 2));
+  }
+  .pi-shell {
+    right: max(18px, calc((100vw - var(--pi-width) - 1460px) / 2));
+    box-shadow: 0 6px 24px #4c280c0a;
+  }
+  body:has(.pi-shell) .navbar {
+    width: min(calc(100% - 55px), 1870px);
+  }
+}
+@media (min-width: 1010px) and (max-width: 1650px) {
+  body:has(.pi-shell) .toolbar .tabs {
+    gap: 2px;
+  }
+  body:has(.pi-shell) .tabs button {
+    padding-inline: 9px;
+    font-size: 14px;
+    gap: 6px;
+  }
+  body:has(.pi-shell) .tools {
+    gap: 7px;
+  }
+  body:has(.pi-shell) .tools .search {
+    width: 170px;
+  }
+  body:has(.pi-shell) .tools .btn {
+    padding-inline: 12px;
+  }
+  body:has(.pi-shell) .list-head {
+    padding-inline: 16px;
+    gap: 12px;
+  }
+  body:has(.pi-shell) .grid {
+    gap: 16px;
+  }
+  body:has(.pi-shell) .detail {
+    padding: 20px;
+  }
+  body:has(.pi-shell) .detail h2 {
+    font-size: 23px;
+  }
+  body:has(.pi-shell) .entry {
+    padding-right: 8px;
+    gap: 4px;
+  }
+  body:has(.pi-shell) .issue {
+    padding-left: 14px;
+    gap: 10px;
+  }
+  body:has(.pi-shell) .comments {
+    display: none;
+  }
+  body:has(.pi-shell) .stats .query-edit {
+    max-width: 16vw;
+  }
+  body:has(.pi-shell) .draft footer span,
+  body:has(.pi-shell) .draft-tools .text-btn {
+    font-size: 13px;
+  }
+  body:has(.pi-shell) .draft footer,
+  body:has(.pi-shell) .draft-tools {
+    margin-inline: 16px;
+  }
+  body:has(.pi-shell) .review-grid header {
+    padding: 0 18px;
+  }
+  body:has(.pi-shell) .meta {
+    gap: 6px;
+  }
+}
+@keyframes pi-open {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+.pi-loading {
+  padding: 25px;
+  color: var(--muted);
+}
+.pi-head {
+  gap: 10px;
+  padding: 14px 15px 11px 20px;
+}
+.pi-head h2 {
+  flex: 1;
+  font-size: 17px;
+}
+.pi-head .icon + .icon {
+  margin-left: -7px;
+}
+.pi-context {
+  gap: 5px;
+  margin: 0 18px;
+  padding: 9px 12px;
+  border: 1px solid #eddfd1;
+  border-radius: 11px;
+  color: #725c49;
+  font-size: 12px;
+  white-space: nowrap;
+  background: #fffaf3;
+}
+.pi-context i {
+  width: 7px;
+  height: 7px;
+  border-radius: 10px;
+  background: #5c8969;
+  box-shadow: 0 0 0 3px #e5eee4;
+  flex: none;
+  margin-right: 6px;
+}
+.pi-context b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pi-context span {
+  margin-left: auto;
+  color: #965636;
+}
+.pi-content {
+  position: relative;
+  overflow-y: auto;
+  padding: 0 20px 16px;
+  flex: 1;
+  min-height: 0;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #e4d7c9 transparent;
+  overflow-wrap: anywhere;
+}
+.pi-intro {
+  text-align: center;
+  padding-top: clamp(16px, 5vh, 80px);
+}
+.pi-emblem {
+  position: relative;
+  margin: 0 auto 17px;
+  height: 78px;
+  width: 78px;
+  border-radius: 50%;
+  background: #fff1df;
+  display: grid;
+  place-items: center;
+  border: 1px solid #f7dcc5;
+  box-shadow: 0 0 0 7px #fff5ec99;
+}
+.pi-emblem::after {
+  content: '';
+  position: absolute;
+  inset: 12px -6px;
+  border: 1px solid #db9b6d94;
+  transform: rotate(-32deg);
+  border-radius: 50%;
+}
+.pi-emblem .pi-orb {
+  width: 55px;
+  z-index: 1;
+  box-shadow:
+    inset 0 0 6px #f7622530,
+    0 5px 13px #cf431b42;
+}
+.pi-intro h3 {
+  font-size: 21px;
+  letter-spacing: -0.5px;
+}
+.pi-intro p {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 7px auto 22px;
+  max-width: 245px;
+  line-height: 1.7;
+}
+.pi-choices {
+  display: grid;
+  gap: 8px;
+}
+.pi-choices button,
+.pi-issue {
+  border-radius: 13px;
+  border: 1px solid #ebe1d7;
+  background: #fff;
+  text-align: left;
+  gap: 12px;
+  padding: 13px 15px;
+  width: 100%;
+  color: #4a382b;
+  font-weight: 540;
+}
+.pi-choices button svg:first-child,
+.pi-by svg {
+  color: var(--accent);
+}
+.pi-choices button svg:last-child {
+  margin-left: auto;
+  color: #a99482;
+}
+.pi-choices button:hover,
+.pi-quick button:hover,
+.pi-issue:hover {
+  border-color: #e3ae88;
+  background: #fff8f1;
+}
+.pi-profile {
+  gap: 7px;
+  color: var(--muted);
+  margin: 16px auto 0;
+  font-size: 12.5px;
+  justify-content: center;
+  overflow-wrap: anywhere;
+}
+.pi-profile:hover,
+.pi-controls button:hover {
+  color: var(--accent);
+}
+.pi-turn {
+  margin-top: 18px;
+}
+.pi-user {
+  white-space: pre-wrap;
+  max-width: 86%;
+  margin-left: auto;
+  background: #faeadb;
+  padding: 9px 14px;
+  width: fit-content;
+  border-radius: 16px 16px 4px 16px;
+}
+.pi-by {
+  margin: 17px 0 8px;
+  gap: 6px;
+  color: #8c381b;
+  font-size: 14px;
+  font-weight: 700;
+}
+.pi-by span,
+.pi-trace,
+.pi-note {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 450;
+}
+.pi-by span {
+  margin-left: 3px;
+}
+.pi-trace {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 10px;
+  padding: 9px 11px;
+  border: 1px solid #e9e8de;
+  background: #fcfcf8;
+  border-radius: 11px;
+}
+.pi-trace span {
+  gap: 7px;
+}
+.pi-trace svg {
+  color: var(--green);
+}
+.pi-answer {
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+.pi-fail {
+  color: #a63c1c;
+}
+.pi-pending {
+  margin-top: 16px;
+  color: var(--muted);
+}
+.pi-spin {
+  animation: pi-spin 1s linear infinite;
+}
+@keyframes pi-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.pi-issue {
+  margin-top: 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pi-issue b {
+  display: block;
+  margin: 4px 0;
+}
+.pi-issue > span,
+.pi-issue small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.pi-issue strong {
+  white-space: nowrap;
+  margin-left: auto;
+  color: var(--accent);
+}
+.pi-preview {
+  padding: 12px;
+  white-space: pre-wrap;
+  font:
+    12px/1.65 ui-monospace,
+    monospace;
+  background: #fcf8f2;
+  overflow: auto;
+  max-height: 176px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.pi-expanded {
+  max-height: 440px;
+}
+.pi-apply p {
+  margin: 10px 0;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.pi-apply .btn,
+.pi-more {
+  margin-top: 12px;
+}
+.pi-base {
+  padding: 9px 16px 10px;
+  border-top: 1px solid #f5eee7;
+}
+.pi-quick {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin: 0 0 9px;
+}
+.pi-quick button {
+  justify-content: center;
+}
+.pi-quick button {
+  font-size: 12px;
+  gap: 4px;
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 6px 10px;
+  color: #7b5943;
+  background: #fff;
+}
+.pi-base form {
+  background: white;
+  border-radius: 16px;
+  border: 1px solid #dbcbbb;
+  padding: 12px 11px 9px;
+  box-shadow: 0 3px 8px #89461208;
+}
+.pi-base form:focus-within {
+  border-color: #d58052;
+  box-shadow: 0 0 0 3px #ec95581a;
+}
+.pi-base textarea {
+  width: 100%;
+  display: block;
+  border: 0;
+  resize: none;
+  padding: 0 2px;
+  outline: none;
+  line-height: 1.5;
+  background: transparent;
+}
+.pi-controls {
+  gap: 10px;
+  color: #836d5e;
+  font-size: 12px;
+  margin-top: 6px;
+}
+.pi-controls button {
+  gap: 4px;
+}
+.pi-controls select {
+  max-width: 68%;
+  background: none;
+  border: 0;
+}
+.pi-controls .pi-send {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--accent);
+  justify-content: center;
+  margin-left: auto;
+}
+.pi-controls .pi-send:hover {
+  background: var(--accent-dark);
+  color: white;
+}
+.pi-foot {
+  color: #8a7c6d;
+  font-size: 11px;
+  text-align: center;
+  margin-top: 8px;
+}
+.pi-info {
+  font-size: 12px;
+  color: #755a45;
+  background: #fff4e5;
+  border-radius: 10px;
+  padding: 9px 12px;
+  margin-bottom: 7px;
+}
+@media (max-height: 840px) {
+  .pi-intro {
+    padding-top: 18px;
+  }
+  .pi-emblem {
+    height: 56px;
+    width: 56px;
+    margin-bottom: 11px;
+  }
+  .pi-emblem .pi-orb {
+    width: 42px;
+  }
+  .pi-emblem svg {
+    width: 23px;
+  }
+  .pi-intro p {
+    margin: 4px auto 12px;
+    max-width: none;
+  }
+  .pi-choices button {
+    padding: 10px 14px;
+  }
+}
+
+/* Reserve a real column for Pi even on a compact desktop. */
+@media (min-width: 1010px) and (max-width: 1329px) {
+  :root {
+    --pi-width: clamp(320px, 28vw, 350px);
+  }
+  body:has(.pi-shell) main.wrap {
+    width: calc(100% - var(--pi-width) - 49px);
+    margin-left: 18px;
+  }
+  .pi-shell { right: 14px; }
+  body:has(.pi-shell) .navbar { width: 96%; }
+  body:has(.pi-shell) .grid {
+    grid-template-columns: minmax(0, 1.25fr) minmax(323px, 1fr);
+  }
+  body:has(.pi-shell) .toolbar {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+  body:has(.pi-shell) .tools .search { width: 160px; }
+  body:has(.pi-shell) .detail { padding: 16px; top: calc(var(--header-size) + 12px); }
+  body:has(.pi-shell) .detail h2 { font-size: 22px; }
+  body:has(.pi-shell) .flow button { font-size: 14px; gap: 6px; }
+  body:has(.pi-shell) .flow-next { display: none; }
+  body:has(.pi-shell) .record { flex-wrap: wrap; column-gap: 12px; }
+  body:has(.pi-shell) .rec-progress { display: none; }
+}
+@media (min-width: 1010px) and (max-width: 1210px) {
+  body:has(.pi-shell) :is(.work-grid, .review-grid, .pr-layout) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  body:has(.pi-shell) .list-head h2 { font-size: 15px; }
+  body:has(.pi-shell) .list-head small { display: none; }
+  body:has(.pi-shell) .list-head { padding-inline: 12px; gap: 8px; }
+  body:has(.pi-shell) .list-head .select { font-size: 13px; }
+  body:has(.pi-shell) .flow button { font-size: 13px; }
+  body:has(.pi-shell) .flow { gap: 2px; }
+  body:has(.pi-shell) .backbar { flex-wrap: wrap; }
+  body:has(.pi-shell) .tools { margin-left: auto; }
+  body:has(.pi-shell) .tabs button { padding-inline: 7px; }
+}

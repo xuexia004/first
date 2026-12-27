@@ -1,0 +1,167 @@
+"""Exercise the investigation API offline, including untrusted request bodies."""
+
+import base64
+import http.client
+import json
+import threading
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlencode
+
+import server
+
+
+REPO = "demo/tool"
+META = {"private": False, "full_name": REPO, "default_branch": "release/v2"}
+SHA = "a" * 40
+TREE_SHA = "b" * 40
+COMMITS = [{"sha": SHA, "commit": {"tree": {"sha": TREE_SHA}}}]
+
+
+class InvestigationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.worker = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.worker.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.worker.join()
+
+    def request(self, path, body=None, content_type="application/json"):
+        client = http.client.HTTPConnection(*self.httpd.server_address, timeout=3)
+        try:
+            client.request("GET" if body is None else "POST", path, body, {"Content-Type": content_type})
+            response = client.getresponse()
+            return response.status, json.loads(response.read())
+        finally:
+            client.close()
+
+    def test_readme_only_beats_a_source_path_mentioned_for_context(self):
+        paths = ["src/cli.py", "README.md", "examples/README.rst"]
+        tree = {"truncated": False, "tree": [{"type": "blob", "path": x} for x in paths]}
+        issue = {"title": "Document the CLI", "body": "README-only change. Check src/cli.py for context."}
+        result = server.investigation.rank_paths(tree, issue)
+        self.assertEqual(result["paths"][0], "README.md")
+        issue["body"] = "Fix src/cli.py as described in the README."
+        self.assertEqual(server.investigation.rank_paths(tree, issue)["paths"][0], "src/cli.py")
+
+    def test_context_uses_commit_not_tree_sha_and_prioritises_code_and_tests(self):
+        tree = {
+            "truncated": True,
+            "tree": [
+                {"type": "blob", "path": "README.md"},
+                {"type": "tree", "path": "src"},
+                {"type": "blob", "path": "src/session.py"},
+                {"type": "blob", "path": "tests/test_session.py"},
+                {"type": "blob", "path": "CONTRIBUTING.md"},
+                {"type": "blob", "path": "link.py", "mode": "120000"},
+                {"type": "blob", "path": "huge.py", "size": 150000},
+            ],
+        }
+        issue = {"title": "Session does not expire", "body": "Check src/session.py."}
+        pages = [(entry, False) for entry in (META, issue, COMMITS, tree)]
+        with patch.object(server.GitHub, "get", side_effect=pages) as get:
+            status, response = self.request("/api/context?repo=demo/tool&number=42")
+        self.assertEqual(status, 200)
+        self.assertEqual(response["ref"], SHA)
+        self.assertEqual(response["branch"], "release/v2")
+        self.assertTrue(response["truncated"])
+        self.assertEqual(response["guide"], "CONTRIBUTING.md")
+        self.assertEqual(response["paths"][:2], ["src/session.py", "tests/test_session.py"])
+        self.assertEqual(len(response["paths"]), 4)
+        self.assertIn("sha=release%2Fv2", get.call_args_list[2].args[0])
+        self.assertIn(TREE_SHA, get.call_args.args[0])
+
+    def test_empty_tree_and_rate_limit_are_distinct(self):
+        pages = [(entry, False) for entry in (META, {"title": "docs"}, COMMITS, {"truncated": False, "tree": []})]
+        with patch.object(server.GitHub, "get", side_effect=pages):
+            status, response = self.request("/api/context?repo=demo/tool&number=42")
+            self.assertEqual(status, 200)
+            self.assertEqual(response["paths"], [])
+            self.assertIsNone(response["guide"])
+        for code in (429, 504):
+            with patch.object(server.GitHub, "get", side_effect=server.ScanError(code, "请求失败")):
+                self.assertEqual(self.request("/api/context?repo=demo/tool&number=42"), (code, {"error": "请求失败"}))
+
+    def test_file_encoded_and_pinned_to_sha(self):
+        path = "src/测试 #1.py"
+        raw = "print('ok')\n".encode()
+        data = {"path": path, "type": "file", "size": len(raw), "encoding": "base64",
+                "content": base64.encodebytes(raw).decode()}
+        query = urlencode({"repo": REPO, "ref": SHA, "path": path})
+        with patch.object(server.GitHub, "get", side_effect=[(META, False), (data, False)]) as get:
+            status, response = self.request("/api/file?" + query)
+        self.assertEqual(status, 200)
+        encoded = "src/%E6%B5%8B%E8%AF%95%20%231.py"
+        self.assertEqual(get.call_args.args[0], f"/repos/demo/tool/contents/{encoded}?ref={SHA}")
+        self.assertEqual(response["content"], raw.decode())
+        self.assertEqual(response["url"], f"https://github.com/demo/tool/blob/{SHA}/{encoded}")
+
+    def test_rejects_binary_large_and_invalid_files(self):
+        for body, expected in [(b"\x00abc", 415), (b"\xff", 415), (b"a" * 102401, 413)]:
+            data = {"path": "file", "type": "file", "size": len(body), "encoding": "base64",
+                    "content": base64.b64encode(body).decode()}
+            with patch.object(server.GitHub, "get", side_effect=[(META, False), (data, False)]):
+                result = self.request(f"/api/file?repo=demo/tool&ref={SHA}&path=file")
+            self.assertEqual(result[0], expected)
+            self.assertIn("error", result[1])
+
+    def test_invalid_queries_never_reach_github(self):
+        with patch.object(server.GitHub, "get") as get:
+            for query in (
+                "pr?repo=/tmp/file&number=1", "pr?repo=demo/tool&number=1&number=3",
+                "context?repo=demo/tool&number=-3", "context?repo=demo/tool&number=1/../../",
+                "file?repo=demo/tool&ref=main&path=x",
+                f"file?repo=demo/tool&ref={SHA}&path=%2E%2E/file",
+                f"file?repo=demo/tool&ref={SHA}&path=/etc/passwd",
+                f"file?repo=demo/tool&ref={SHA}&path=..%5Cx",
+            ):
+                with self.subTest(query=query):
+                    self.assertEqual(self.request("/api/" + query)[0], 400)
+            get.assert_not_called()
+
+    def test_rejects_nonpublic_repository_before_fetching_contents(self):
+        with patch.object(server.GitHub, "get", return_value=({**META, "private": True}, False)) as get:
+            self.assertEqual(self.request(f"/api/file?repo=demo/tool&ref={SHA}&path=file")[0], 404)
+            get.assert_called_once()
+
+    def test_pull_request_status_and_comment_counts(self):
+        for state, draft, merged, expected in [
+            ("open", False, False, "open"), ("open", True, False, "draft"),
+            ("closed", True, False, "closed"), ("closed", False, True, "merged"),
+        ]:
+            pr = {"number": 2, "state": state, "draft": draft, "merged": merged, "comments": 4,
+                  "review_comments": 3, "title": "Fix", "updated_at": "2026-01-03T00:00:00Z"}
+            with patch.object(server.GitHub, "get", side_effect=[(META, False), (pr, False)]):
+                status, data = self.request("/api/pr?repo=demo/tool&number=2")
+            self.assertEqual(status, 200)
+            self.assertEqual(data["state"], expected)
+            self.assertEqual(data["comments"], 7)
+            self.assertEqual(data["url"], "https://github.com/demo/tool/pull/2")
+
+    def test_post_validation_and_lab_dispatch(self):
+        with patch("lab.run_lab", return_value={"ok": True}) as run:
+            self.assertEqual(self.request("/api/lab", b"{}", "text/plain")[0], 415)
+            self.assertEqual(self.request("/api/lab", b"[]")[0], 400)
+            self.assertEqual(self.request("/api/lab", b"{")[0], 400)
+            self.assertEqual(self.request("/api/lab", b"x" * (300 * 1024 + 1))[0], 413)
+            run.assert_not_called()
+            self.assertEqual(self.request("/api/lab", b'{"op":"check"}'), (200, {"ok": True}))
+            run.assert_called_once_with({"op": "check"})
+            run.side_effect = ValueError("无效修改")
+            self.assertEqual(self.request("/api/lab", b"{}"), (400, {"error": "无效修改"}))
+
+    def test_assistant_routes_without_model_calls(self):
+        with patch("assistant_local.capabilities", return_value={"model": ""}):
+            self.assertEqual(self.request("/api/assistant"), (200, {"model": ""}))
+        with patch("assistant_local.propose", side_effect=ValueError("模型未配置")) as propose:
+            self.assertEqual(self.request("/api/assistant", b"{}"), (400, {"error": "模型未配置"}))
+            propose.assert_called_once_with({})
+
+
+if __name__ == "__main__":
+    unittest.main()

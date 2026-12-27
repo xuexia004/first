@@ -1,0 +1,804 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  Braces,
+  Check,
+  CircleCheck,
+  CircleX,
+  Code2,
+  Download,
+  FileCode2,
+  FileSearch,
+  FlaskConical,
+  GitBranch,
+  GitCompare,
+  LoaderCircle,
+  Play,
+  Search,
+  Sparkles,
+  Terminal,
+  Upload,
+} from 'lucide-react'
+import {
+  api,
+  checkFile,
+  resetRun,
+  saveFile,
+  type Context,
+  type Example,
+  type Source,
+  type StepProps,
+  type Work,
+} from './workflow'
+
+function useJob() {
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const active = useRef(true)
+  useEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+    }
+  }, [])
+  async function run<T>(name: string, request: () => Promise<T>, accept: (data: T) => void) {
+    if (busy) return
+    setBusy(name)
+    setError('')
+    try {
+      const data = await request()
+      if (active.current) accept(data)
+    } catch (e) {
+      if (active.current) setError(e instanceof Error ? e.message : '未能完成请求，请重试。')
+    } finally {
+      if (active.current) setBusy('')
+    }
+  }
+  const status = busy ? (
+    <p className="job">
+      <LoaderCircle size={16} />
+      {busy}…
+    </p>
+  ) : error ? (
+    <p className="error" role="alert">
+      <CircleX />
+      {error}
+    </p>
+  ) : null
+  return { run, busy: !!busy, status }
+}
+
+function Panel({
+  icon,
+  title,
+  tools,
+  children,
+}: {
+  icon: ReactNode
+  title: string
+  tools?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section className="card stage-panel">
+      <header>
+        {icon}
+        <h2>{title}</h2>
+        {tools}
+      </header>
+      <div className="panel-inner">{children}</div>
+    </section>
+  )
+}
+
+function Missing({ text, action, onClick }: { text: string; action: string; onClick: () => void }) {
+  return (
+    <section className="card empty">
+      <FileSearch size={32} />
+      <h2>{text}</h2>
+      <button className="btn" onClick={onClick}>
+        {action}
+        <ArrowRight />
+      </button>
+    </section>
+  )
+}
+
+const exampleGuide =
+  '演示仓库的贡献约定\n\n请将本次修改限制在一份文档中，写清预期行为与可照做的示例。\n提交前运行内置文档检查，核实结果并检查 diff。\n\n仅适用于本地演练，不代表上游项目的贡献规范。'
+export function Investigation({ issue, work: w, update, toast }: StepProps) {
+  const { busy, run, status } = useJob()
+  const [tree, setTree] = useState<Context>()
+  const [preview, setPreview] = useState<Source>()
+  const [query, setQuery] = useState('')
+  const [range, setRange] = useState<number | undefined>(w.sourceLine)
+  const sourceBox = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    setRange(w.sourceLine)
+    setPreview(undefined)
+    const box = sourceBox.current
+    const line = box && w.sourceLine ? box.children[w.sourceLine - 1] : null
+    if (box && line)
+      box.scrollTop += line.getBoundingClientRect().top - box.getBoundingClientRect().top - 48
+  }, [w.path, w.sourceLine])
+  const [confirm, setConfirm] = useState(false)
+  const [limit, setLimit] = useState(35)
+  const file: Source | undefined =
+    preview ?? (w.path ? { path: w.path, content: w.original ?? '', url: w.url ?? '' } : undefined)
+  const paths = tree?.paths.filter((p) => p.toLowerCase().includes(query.trim().toLowerCase())) ?? []
+  const target = preview && (preview.path !== w.path || tree?.ref !== w.ref)
+  const guide = issue.demo ? 'CONTRIBUTING.md' : tree?.guide
+  function load() {
+    if (issue.demo) {
+      run(
+        '载入演练',
+        () => api<Example>('lab', { action: 'example', number: issue.number, title: issue.title }),
+        (d) => {
+          update({
+            path: d.path,
+            original: d.original,
+            suggested: d.suggested,
+            command: d.command,
+            summary:
+              w.summary ??
+              (issue.number === 218
+                ? 'Document the default timeout and show how to override it in DemoClient.'
+                : 'Add reproduction steps and the expected result to the example documentation.'),
+          })
+        },
+      )
+    } else {
+      run(
+        '按 Issue 关键词查找文件',
+        () =>
+          api<Context>(
+            'context?' + new URLSearchParams({ repo: issue.repo, number: String(issue.number) }),
+          ),
+        (t) => {
+          setTree(t)
+          setPreview(undefined)
+          setQuery('')
+          setRange(undefined)
+          setConfirm(false)
+        },
+      )
+    }
+  }
+  function read(path: string) {
+    setConfirm(false)
+    setRange(undefined)
+    if (issue.demo) {
+      setPreview(path === guide ? { path, content: exampleGuide, url: '' } : undefined)
+    } else if (tree) {
+      run(
+        '读取文件',
+        () => api<Source>('file?' + new URLSearchParams({ repo: issue.repo, path, ref: tree.ref })),
+        setPreview,
+      )
+    }
+  }
+  function useFile() {
+    if (!preview || !tree) return
+    if (
+      w.path &&
+      (w.edited !== undefined || w.summary?.trim() || w.before?.trim() || w.command?.trim()) &&
+      !confirm
+    ) {
+      setConfirm(true)
+      return
+    }
+    update({
+      ...resetRun,
+      branch: tree.branch,
+      ref: tree.ref,
+      path: preview.path,
+      sourceLine: undefined,
+      original: preview.content,
+      url: preview.url,
+      edited: undefined,
+      command: undefined,
+      before: undefined,
+      summary: w.path ? undefined : w.summary,
+    })
+    setConfirm(false)
+    setPreview(undefined)
+    toast('已选定要修改的文件')
+  }
+  return (
+    <div className="work-grid investigate-work">
+      <Panel icon={<FileSearch />} title={issue.demo ? '演练仓库' : '仓库文件'}>
+        <p className="explain">
+          {issue.demo
+            ? '这里使用独立的文档练习，示例代码和规则均为虚构。'
+            : '按 Issue 提到的文件、标题和正文关键词排列候选路径。选择一个文件作为修改目标。'}
+        </p>
+        <div className="horizontal">
+          {(!issue.demo || !w.path) && (
+            <button className="btn primary" disabled={busy} onClick={load}>
+              <Search />
+              {issue.demo ? '载入演示文件' : tree ? '重新调查' : '查找相关源码'}
+            </button>
+          )}
+          {guide && (tree || w.path) && (
+            <button className="btn" disabled={busy} onClick={() => read(guide)}>
+              <BookOpen />
+              贡献指南
+            </button>
+          )}
+          {tree && !guide && <small>未找到贡献指南</small>}
+        </div>
+        {status}
+        {tree && (
+          <>
+            <p className="ref">
+              <GitBranch size={15} />
+              {tree.branch} · {tree.ref.slice(0, 9)} · {tree.paths.length} 个文件
+              {tree.truncated ? '（部分）' : ''}
+            </p>
+            <div className="input">
+              <Search />
+              <input
+                aria-label="搜索文件路径"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value)
+                  setLimit(35)
+                }}
+                placeholder="搜索文件路径"
+              />
+            </div>
+            <div className="paths">
+              {paths.slice(0, limit).map((p) => (
+                <button
+                  key={p}
+                  disabled={busy}
+                  className={file?.path === p ? 'chosen-file' : ''}
+                  onClick={() => read(p)}
+                >
+                  <FileCode2 size={16} />
+                  {p}
+                </button>
+              ))}
+              {paths.length > limit && (
+                <button className="text-btn" onClick={() => setLimit(limit + 50)}>
+                  继续加载
+                </button>
+              )}
+              {!paths.length && <p>未找到匹配的路径。</p>}
+            </div>
+          </>
+        )}
+        {w.path && (
+          <div className="chosen-summary">
+            <button
+              className="text-btn"
+              onClick={() => {
+                setPreview(undefined)
+                setConfirm(false)
+                setRange(undefined)
+              }}
+            >
+              <CircleCheck />
+              {w.path}
+            </button>
+            {w.ref && <p className="ref">已选基线 · {w.ref.slice(0, 12)}</p>}
+          </div>
+        )}
+        <label className="work-field">
+          调查结论与修改计划
+          <textarea
+            value={w.summary ?? ''}
+            disabled={busy}
+            onChange={(e) => update({ summary: e.target.value })}
+            placeholder="说明根因或缺口、影响范围和计划修改的内容。此处将写入 PR，建议使用英文。"
+          />
+        </label>
+      </Panel>
+      <Panel
+        icon={<Code2 />}
+        title="源码预览"
+        tools={
+          file?.url && (
+            <a href={file.url + (range ? '#L' + range : '')} target="_blank" rel="noreferrer">
+              GitHub {range ? 'L' + range : ''} <ArrowUpRight size={16} />
+            </a>
+          )
+        }
+      >
+        {file ? (
+          <>
+            <div className="code-caption">{file.path}</div>
+            <div className="source-lines" key={file.path} ref={sourceBox}>
+              {file.content.split('\n').map((line, i) => (
+                <div key={i} className={range === i + 1 ? 'highlight-line' : ''}>
+                  <button title="选中行" onClick={() => setRange(i + 1)}>
+                    {i + 1}
+                  </button>
+                  <code>{line}</code>
+                </div>
+              ))}
+            </div>
+            {target && !issue.demo && (
+              <div className="horizontal">
+                {confirm && <p className="error">切换文件会清除原改动、调查结论与测试记录。</p>}
+                <button className="btn primary" onClick={useFile} disabled={busy}>
+                  {confirm ? '确认更换文件' : '设为修改目标'}
+                </button>
+                {confirm && (
+                  <button className="btn" onClick={() => setConfirm(false)}>
+                    取消
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="stage-blank">
+            <Braces size={31} />
+            <h3>在左侧选择文件</h3>
+            <p>
+              {issue.demo
+                ? '载入样例后即可查看原始文档。'
+                : '可查看 100 KiB 以内的文本文件，点击行号可定位到 GitHub。'}
+            </p>
+          </div>
+        )}
+      </Panel>
+    </div>
+  )
+}
+
+function Baseline({ work: w, update, issue }: StepProps) {
+  const { busy, run, status } = useJob()
+  if (issue.demo)
+    return (
+      <div className="baseline">
+        <p className="explain">
+          {issue.number === 218
+            ? '演练约定 DemoClient 的默认超时为 30 秒。检查原文是否说明这个默认值，并展示如何覆盖它。'
+            : '本练习只检查文档是否包含复现步骤和预期结果，不运行上游项目。'}
+        </p>
+        <button
+          className="btn"
+          disabled={busy}
+          onClick={() =>
+            run(
+              '复现中',
+              () => checkFile(issue, w, w.original!),
+              (r) => update({ before: r.baseline?.output }),
+            )
+          }
+        >
+          <Play />
+          运行原文检查
+        </button>
+        {status}
+        {w.before && <pre className="log before">{w.before}</pre>}
+      </div>
+    )
+  return (
+    <>
+      <p className="explain">
+        在项目环境中复现，记录预期、实际现象和命令。也可以先制作补丁，在下一步导入容器对比结果。
+      </p>
+      <label className="work-field">
+        复现或验证命令
+        <input
+          value={w.command ?? ''}
+          placeholder="例如 python -m pytest tests/test_client.py"
+          onChange={(e) =>
+            update({ command: e.target.value, after: undefined, outcome: undefined, origin: undefined })
+          }
+        />
+      </label>
+      <label className="work-field">
+        修改前的现象
+        <textarea
+          value={w.before ?? ''}
+          placeholder="记录失败信息、复现步骤，或文档缺口。"
+          onChange={(e) =>
+            update({ before: e.target.value, after: undefined, outcome: undefined, origin: undefined })
+          }
+        />
+      </label>
+      <details>
+        <summary>如何取得相同版本的源码</summary>
+        <p className="explain">在新的目录执行，按贡献指南配置测试依赖。</p>
+        <pre className="log">
+          git clone https://github.com/{issue.repo}.git project{'\n'}cd project{'\n'}git switch -c
+          contrib/issue-{issue.number} {w.ref}
+        </pre>
+      </details>
+    </>
+  )
+}
+
+export function Changes(props: StepProps) {
+  const { issue, work: w, update, go, toast } = props
+  const { busy, run, status } = useJob()
+  const [mode, setMode] = useState<'edit' | 'original' | 'diff'>('edit')
+  const [model, setModel] = useState('')
+  const [proposal, setProposal] = useState<{ edited: string; summary: string }>()
+  const [confirm, setConfirm] = useState(false)
+  useEffect(() => {
+    if (!issue.demo)
+      api<{ model: string }>('assistant')
+        .then((c) => setModel(c.model))
+        .catch(() => {})
+  }, [issue.demo])
+  if (w.original === undefined || !w.path)
+    return <Missing text="先锁定要修改的文件" action="源码调查" onClick={() => go(1)} />
+  const edited = w.edited ?? w.original
+  function edit(text: string, summary = w.summary) {
+    update({ ...resetRun, edited: text, summary })
+    setConfirm(false)
+    setMode('edit')
+    setProposal(undefined)
+  }
+  function test() {
+    run(
+      '生成并检查补丁',
+      () => checkFile(issue, w, edited),
+      (check) => {
+        const result: Partial<Work> = { check }
+        if (check.result) {
+          result.before = check.baseline?.output
+          result.after = check.result.output
+          result.origin = 'example'
+          result.runVersion = (w.runVersion ?? 0) + 1
+          result.outcome = check.result.passed ? 'pass' : 'fail'
+        }
+        update(result)
+        setMode('diff')
+        toast(
+          check.checks.every((c) => c.passed) && (check.result?.passed ?? true)
+            ? '检查完成，请审阅差异'
+            : '有未通过的检查，请查看验证结果',
+        )
+      },
+    )
+  }
+  return (
+    <div className="work-grid change-grid">
+      <Panel icon={<Terminal />} title="复现问题">
+        <Baseline {...props} />
+        <h3 className="subheading">修改计划</h3>
+        <p className="explain">{w.summary || '尚未记录调查结论。'}</p>
+        {issue.demo ? (
+          <button
+            disabled={busy || edited === w.suggested}
+            className="btn"
+            onClick={() => {
+              if (edited !== w.original && !confirm) {
+                setConfirm(true)
+                return
+              }
+              edit(w.suggested!)
+            }}
+          >
+            <Sparkles />
+            {confirm ? '确认覆盖当前修改' : '采用示例修改'}
+          </button>
+        ) : model ? (
+          <>
+            <button
+              disabled={busy}
+              className="btn"
+              onClick={() =>
+                run(
+                  '等待本机模型',
+                  () =>
+                    api<{ edited: string; summary: string }>('assistant', {
+                      title: issue.title,
+                      description: issue.body,
+                      path: w.path,
+                      original: w.original,
+                    }),
+                  setProposal,
+                )
+              }
+            >
+              <Sparkles />
+              生成修改建议
+            </button>
+            <p className="explain">把公开 Issue 与所选原文交给服务端 Ollama · {model}，建议需手动采纳。</p>
+            {proposal && (
+              <div>
+                <p>{proposal.summary}</p>
+                <button className="btn" onClick={() => edit(proposal.edited, w.summary?.trim() ? w.summary : proposal.summary)}>
+                  替换编辑区内容
+                </button>
+              </div>
+            )}
+          </>
+        ) : (
+          <p className="explain">
+            可直接在右侧编辑，也可复制本地改好的文件内容。服务端接入 Ollama 后可生成建议。
+          </p>
+        )}
+      </Panel>
+      <Panel
+        icon={<FileCode2 />}
+        title="修改文件"
+        tools={
+          <span className="file-chip" title={w.path}>
+            {w.path}
+          </span>
+        }
+      >
+        <div className="subtabs">
+          <button aria-pressed={mode === 'original'} onClick={() => setMode('original')}>
+            原文
+          </button>
+          <button aria-pressed={mode === 'edit'} onClick={() => setMode('edit')}>
+            编辑
+          </button>
+          {w.check && (
+            <button aria-pressed={mode === 'diff'} onClick={() => setMode('diff')}>
+              差异 +{w.check.added} −{w.check.removed}
+            </button>
+          )}
+        </div>
+        {mode === 'diff' && w.check ? (
+          <Diff text={w.check.patch} />
+        ) : (
+          <textarea
+            className="code-editor"
+            aria-label="文件内容"
+            spellCheck={false}
+            readOnly={mode === 'original' || busy}
+            value={mode === 'original' ? w.original : edited}
+            onChange={(e) =>
+              edit(
+                w.original?.includes('\r\n') ? e.target.value.replaceAll('\n', '\r\n') : e.target.value,
+              )
+            }
+          />
+        )}
+        {status}
+        {w.check && (
+          <p className="explain">
+            {w.check.checks.filter((c) => c.passed).length} / {w.check.checks.length} 项静态检查通过
+            {w.check.result && (w.check.result.passed ? ' · 演练检查通过' : ' · 演练检查未通过')}
+          </p>
+        )}
+        {!issue.demo && (
+          <p className="explain">检查会把原文和修改稿发往当前服务。请先移除密钥及私人数据。</p>
+        )}
+        <div className="horizontal">
+          {w.check?.patch && (
+            <button className="text-btn" onClick={() => saveFile('contriblens.patch', w.check!.patch)}>
+              <Download />
+              下载补丁
+            </button>
+          )}
+          <button className="btn primary" disabled={busy || edited === w.original} onClick={test}>
+            <GitCompare />
+            生成补丁并检查
+          </button>
+        </div>
+      </Panel>
+    </div>
+  )
+}
+
+function Diff({ text }: { text: string }) {
+  return (
+    <pre className="diff">
+      {text.split('\n').map((line, i) => (
+        <span
+          key={i}
+          className={
+            i < 2 || line.startsWith('@@')
+              ? 'hunk'
+              : line.startsWith('+')
+                ? 'add'
+                : line.startsWith('-')
+                  ? 'del'
+                  : ''
+          }
+        >
+          {line || ' '}
+        </span>
+      ))}
+    </pre>
+  )
+}
+
+export function Verification({ issue, work: w, update, go }: StepProps) {
+  const { busy, run, status } = useJob()
+  const file = useRef<HTMLInputElement>(null)
+  if (!w.check?.patch)
+    return <Missing text="先完成修改并生成补丁" action="复现与修改" onClick={() => go(2)} />
+  const check = w.check
+  function importRun(input: File) {
+    run(
+      '核对回归记录',
+      async () => {
+        if (input.size > 256000) throw Error('记录过大，请导入 CLI 生成的 JSON 文件。')
+        const d = await input
+          .text()
+          .then((raw) => JSON.parse(raw))
+          .catch(() => null)
+        if (!d || typeof d !== 'object') throw Error('无法解析记录，请导入 CLI 生成的 JSON 文件。')
+        if (!crypto.subtle) throw Error('请通过 localhost、127.0.0.1 或 HTTPS 访问，才能校验补丁。')
+        if (d.version !== 1 || d.commit !== w.ref)
+          throw Error('基线提交不一致，请使用选定提交重新验证。')
+        const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(check.patch))
+        const digest = Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('')
+        if (digest !== d.patchSha256) throw Error('补丁与回归记录不一致，请重新运行。')
+        if (
+          typeof d.command !== 'string' ||
+          !d.command.trim() ||
+          !d.baseline ||
+          !d.result ||
+          [d.baseline, d.result].some(
+            (r) =>
+              typeof r.passed !== 'boolean' ||
+              !Number.isSafeInteger(r.exitCode) ||
+              typeof r.output !== 'string' ||
+              (r.passed && r.exitCode !== 0),
+          )
+        )
+          throw Error('回归记录格式不正确。')
+        return {
+          command: d.command as string,
+          origin: 'docker' as const,
+          exits: { before: d.baseline.exitCode as number, after: d.result.exitCode as number },
+          runVersion: (w.runVersion ?? 0) + 1,
+          before: 'Exit ' + d.baseline.exitCode + '\n' + d.baseline.output,
+          after: 'Exit ' + d.result.exitCode + '\n' + d.result.output,
+          outcome: d.result.passed ? ('pass' as const) : ('fail' as const),
+        }
+      },
+      update,
+    )
+  }
+  return (
+    <div className="work-grid verify-grid">
+      <Panel
+        icon={<GitCompare />}
+        title="补丁审查"
+        tools={
+          <button className="text-btn" onClick={() => saveFile('contriblens.patch', check.patch)}>
+            <Download />
+            下载补丁
+          </button>
+        }
+      >
+        <Diff text={check.patch} />
+        <div className="check-results">
+          {check.checks.map((c) => (
+            <div key={c.name}>
+              {c.passed ? <CircleCheck /> : <CircleX className="error" />}
+              <b>{c.name}</b>
+              <span>{c.detail}</span>
+            </div>
+          ))}
+        </div>
+      </Panel>
+      <Panel
+        icon={<FlaskConical />}
+        title="回归验证"
+        tools={
+          <span className={'result ' + w.outcome}>
+            {w.outcome === 'pass'
+              ? '已通过'
+              : w.outcome === 'fail'
+                ? '未通过'
+                : w.outcome === 'skip'
+                  ? '已跳过'
+                  : '待验证'}
+          </span>
+        }
+      >
+        {issue.demo ? (
+          <>
+            <p className="explain">{w.command}</p>
+            <h3>修改前</h3>
+            <pre className="log before">{w.before}</pre>
+            <h3>修改后</h3>
+            <pre className={'log ' + w.outcome}>{w.after}</pre>
+            <p className="explain">此处只验证演示文档，真实项目需运行其自身的测试。</p>
+          </>
+        ) : (
+          <>
+            <p className="explain">
+              静态检查无法确认功能是否正常。请导入容器结果，或填写实际执行的验证。
+              验证命令和原始记录仅保存在本机。公开说明请在 PR 草稿中另写。
+            </p>
+            <button className="btn" disabled={busy} onClick={() => file.current?.click()}>
+              <Upload />
+              导入回归记录
+            </button>
+            <input
+              type="file"
+              aria-label="回归记录文件"
+              hidden
+              ref={file}
+              accept=".json"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) importRun(f)
+                e.target.value = ''
+              }}
+            />
+            {status}
+            <details>
+              <summary>如何使用隔离容器测试</summary>
+              <p className="explain">
+                将项目检出到提交 {w.ref?.slice(0, 12)}。在 ContribLens
+                目录运行下方示例，按项目替换仓库路径、镜像和命令。镜像需预装测试依赖。
+              </p>
+              <pre className="log">
+                python3 contriblens_cli.py --repo ./project --image python:3.12-alpine --patch
+                contriblens.patch --output result.json -- python -m unittest discover
+              </pre>
+              <p className="explain">
+                测试完成后导入 result.json。准备 PR 前，在自己的分支执行 git apply --check
+                contriblens.patch，再执行 git apply contriblens.patch，检查、提交并推送。
+              </p>
+            </details>
+            <p className="run-origin">
+              {w.origin === 'docker' ? '容器记录 · 提交及补丁匹配' : '手动记录'}
+            </p>
+            {w.origin === 'docker' && (
+              <p className="explain">如需更改容器结论，请先填写新的验证记录或跳过原因。</p>
+            )}
+            <label className="work-field">
+              验证命令
+              <input
+                disabled={busy}
+                value={w.command ?? ''}
+                onChange={(e) =>
+                  update({
+                    origin: 'manual',
+                    command: e.target.value,
+                    outcome: undefined,
+                    after: undefined,
+                  })
+                }
+              />
+            </label>
+            <label className="work-field">
+              修改前
+              <textarea
+                disabled={busy}
+                value={w.before ?? ''}
+                onChange={(e) =>
+                  update({ origin: 'manual', before: e.target.value, outcome: undefined })
+                }
+              />
+            </label>
+            <label className="work-field">
+              修改后或跳过原因
+              <textarea
+                disabled={busy}
+                value={w.after ?? ''}
+                onChange={(e) => update({ origin: 'manual', after: e.target.value, outcome: undefined })}
+              />
+            </label>
+            <div className="subtabs">
+              {(['pass', 'fail', 'skip'] as const).map((k, i) => (
+                <button
+                  key={k}
+                  disabled={busy || !w.after?.trim() || (w.origin === 'docker' && w.outcome !== k)}
+                  aria-pressed={w.outcome === k}
+                  onClick={() => {
+                    if (w.outcome === k) return
+                    update({ origin: 'manual', outcome: k, runVersion: (w.runVersion ?? 0) + 1 })
+                  }}
+                >
+                  {k === w.outcome && <Check size={15} />}
+                  {['通过', '失败', '说明原因后跳过'][i]}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </Panel>
+    </div>
+  )
+}

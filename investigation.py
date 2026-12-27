@@ -1,0 +1,149 @@
+"""Look up public GitHub evidence without checking out or executing repository files."""
+
+import base64
+import re
+from pathlib import PurePosixPath
+from urllib.parse import quote
+
+SHA = re.compile(r"[0-9a-fA-F]{40}")
+FILE_LIMIT = 100 * 1024
+PATH_LIMIT = 5000
+STOP_WORDS = set("""
+    and are can for from has have how into issue its not our please python repo sdk
+    should src test tests that the their then there this was what when which will with
+    would you your github com https
+""".split())
+SOURCE_EXTENSIONS = set("""
+    .py .pyi .ts .js .tsx .jsx .go .rb .php .java .kt .rs .swift .c .cpp .h .cs .vue .svelte
+""".split())
+
+
+class ScanError(Exception):
+    def __init__(self, status, message):
+        self.status = status
+        super().__init__(message)
+
+
+def valid_path(path):
+    return (
+        isinstance(path, str) and 0 < len(path) <= 1024
+        and not re.search(r"[\\:\x00-\x1f\x7f]|\ufffd|%[a-fA-F0-9]{2}", path)
+        and all(part not in ("", ".", "..") for part in path.split("/"))
+    )
+
+
+def terms(text):
+    separated = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text)
+    return set(re.findall(r"[^\W_]{3,}", separated.casefold())) - STOP_WORDS
+
+
+def rank_paths(tree, issue):
+    """Prefer explicit file mentions, then title matches, then terms in the description."""
+    title = issue["title"]
+    body = (issue.get("body") or "")[:16000]
+    primary, secondary = terms(title), terms(body)
+    mentions = set(re.findall(r"[\w./-]+\.\w+", (title + " " + body).casefold()))
+
+    # A brief can constrain the target to a document but still cite code
+    # for context. Recognize these project-file names without an extension.
+    text = (title + " " + body).casefold()
+    named_docs = set(re.findall(r"\b(readme|contributing|changelog|license)\b", text))
+    only_docs = {
+        name for name in named_docs
+        if re.search(rf"\b{name}(?:\.\w+)?[ -]only\b|\bonly (?:edit |update |change )?(?:the )?{name}\b", text)
+    }
+
+    def rank(path):
+        file = PurePosixPath(path)
+        stem, tokens = terms(file.stem), terms(path)
+        score = 100 * (path.casefold() in mentions) + 50 * (file.name.casefold() in mentions)
+        if file.stem.casefold() in named_docs and file.suffix.casefold() in ("", ".md", ".rst", ".txt"):
+            score += 250 if file.stem.casefold() in only_docs else 32
+            score += 10 if len(file.parts) == 1 else 0
+        score += 10 * len(primary & tokens) + 6 * len(primary & stem)
+        score += 3 * len(secondary & tokens) + 2 * len(secondary & stem)
+        score += 3 * (file.suffix.lower() in SOURCE_EXTENSIONS)
+        score += 2 * bool({"src", "test", "tests"} & set(file.parts))
+        return -score, len(file.parts), path
+
+    paths = []
+    guides = []
+    for entry in tree["tree"]:
+        if entry["type"] != "blob" or entry.get("mode") == "120000":
+            continue
+        path = entry["path"]
+        if not valid_path(path) or entry.get("size", 0) > FILE_LIMIT:
+            continue
+        paths.append(path)
+        file = PurePosixPath(path.casefold())
+        if file.stem == "contributing" and str(file.parent) in (".github", ".", "docs"):
+            guides.append(((".github", ".", "docs").index(str(file.parent)), path))
+
+    guide = min(guides)[1] if guides else None
+    paths.sort(key=rank)
+    truncated = bool(tree["truncated"]) or len(paths) > PATH_LIMIT
+    paths = paths[:PATH_LIMIT]
+    if guide and guide not in paths:
+        paths[-1] = guide
+    return {"paths": paths, "truncated": truncated, "guide": guide}
+
+
+def context(client, repo, meta, number):
+    branch = meta["default_branch"]
+    if not branch:
+        raise ScanError(409, "仓库还没有默认分支。")
+    issue, _ = client.get(f"/repos/{repo}/issues/{number}")
+    if "pull_request" in issue:
+        raise ScanError(422, "请输入 Issue 编号，此编号属于 PR。")
+    commits, _ = client.get(f"/repos/{repo}/commits?sha={quote(branch, safe='')}&per_page=1")
+    if not commits:
+        raise ScanError(409, "默认分支还没有提交。")
+    ref = commits[0]["sha"]
+    tree_ref = commits[0]["commit"]["tree"]["sha"]
+    if not SHA.fullmatch(ref) or not SHA.fullmatch(tree_ref):
+        raise ScanError(502, "GitHub 返回的提交信息不完整。")
+    tree, _ = client.get(f"/repos/{repo}/git/trees/{tree_ref}?recursive=1")
+    return {"branch": branch, "ref": ref, **rank_paths(tree, issue)}
+
+
+def source_file(client, repo, ref, path):
+    encoded = quote(path, safe="/")
+    data, _ = client.get(f"/repos/{repo}/contents/{encoded}?ref={ref}")
+    if not isinstance(data, dict) or data.get("type") != "file" or data.get("path") != path:
+        raise ScanError(422, "请选择仓库中的普通文件。")
+    if data["size"] > FILE_LIMIT:
+        raise ScanError(413, "文件超过 100 KiB，暂不支持预览。")
+    if data["encoding"] != "base64":
+        raise ScanError(415, "只支持 UTF-8 纯文本文件。")
+    try:
+        raw = base64.b64decode(data["content"].replace("\n", ""), validate=True)
+    except ValueError as exc:
+        raise ScanError(502, "GitHub 返回的文件编码无效。") from exc
+    if len(raw) != data["size"] or len(raw) > FILE_LIMIT:
+        raise ScanError(502, "GitHub 返回的文件大小不一致。")
+    try:
+        content = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ScanError(415, "只支持 UTF-8 纯文本文件。") from exc
+    if re.search(r"[\x00-\x08\x0e-\x1f\x7f]", content):
+        raise ScanError(415, "暂不支持预览二进制文件。")
+    return {"path": path, "content": content, "url": f"https://github.com/{repo}/blob/{ref}/{encoded}"}
+
+
+def pull_request(client, repo, number):
+    data, _ = client.get(f"/repos/{repo}/pulls/{number}")
+    state = data["state"]
+    if state not in ("open", "closed") or data["number"] != number:
+        raise ScanError(502, "GitHub 返回的 PR 信息不完整。")
+    if data.get("merged") or data.get("merged_at"):
+        state = "merged"
+    elif state == "open" and data.get("draft"):
+        state = "draft"
+    return {
+        "number": number,
+        "title": data["title"],
+        "url": f"https://github.com/{repo}/pull/{number}",
+        "state": state,
+        "updatedAt": data["updated_at"],
+        "comments": data["comments"] + data.get("review_comments", 0),
+    }

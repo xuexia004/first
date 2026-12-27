@@ -1,0 +1,18 @@
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+
+export default defineConfig(({ mode }) => ({
+  plugins: [react()],
+  ...(mode === 'showcase' && {
+    base: './',
+    build: {
+      outDir: 'showcase',
+      assetsInlineLimit: 150000,
+      cssCodeSplit: false,
+      rollupOptions: { output: { inlineDynamicImports: true } },
+    },
+  }),
+  server: {
+    proxy: { '/api': process.env.CONTRIBLENS_API || 'http://127.0.0.1:3000' },
+  },
+}))

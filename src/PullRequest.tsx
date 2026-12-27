@@ -1,0 +1,505 @@
+import { useEffect, useEffectEvent, useState } from 'react'
+import { ArrowUpRight, ClipboardCheck, Copy, GitPullRequest, RefreshCw, RotateCcw } from 'lucide-react'
+import { generatePR, prReminder, states, type StageProps, type Tracked, type PRWork } from './workflow'
+import { reviewDraft } from './prDraft'
+import './pull.css'
+
+function prNumber(value: string, repo: string) {
+  const text = value.trim()
+  const url = text.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)\/?(?:[?#].*)?$/i)
+  const number =
+    url && url[1].toLowerCase() === repo.toLowerCase()
+      ? Number(url[2])
+      : Number(text.match(/^#?(\d+)$/)?.[1])
+  return Number.isSafeInteger(number) && number > 0 ? number : null
+}
+
+function validBranch(branch: string) {
+  return (
+    !!branch &&
+    !branch.startsWith('-') &&
+    !branch.endsWith('.') &&
+    branch !== 'HEAD' &&
+    !/[\s~^:?*\[\\]|\.\.|@\{/.test(branch) &&
+    branch.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock'))
+  )
+}
+
+function compareUrl(
+  repo: string,
+  base: string,
+  fork: string,
+  head: string,
+  title: string,
+  body: string,
+) {
+  const path = (branch: string) => branch.split('/').map(encodeURIComponent).join('/')
+  const url = new URL(`https://github.com/${repo}/compare/${path(base)}...${fork}:${path(head)}`)
+  url.search = new URLSearchParams({ expand: '1', title, body }).toString()
+  // Long descriptions can exceed request-line limits. Keep the comparison
+  // usable and let the user paste the full text without truncating evidence.
+  if (url.href.length > 7500) url.searchParams.delete('body')
+  return url
+}
+
+export function PullRequest(props: StageProps) {
+  const { issue, work, update, toast, ready } = props
+  const pr = work.pr ?? {}
+  const generated = generatePR(issue, work)
+  const title = pr.title ?? generated.title
+  const { body, refreshed, conflict, inconsistent } = reviewDraft(work, generated)
+  const previousBody = conflict ? pr.body : pr.previousBody
+  const reviewBlocked = props.stale || conflict || inconsistent
+  const reminder = prReminder(issue)
+  const fork = pr.fork?.trim() ?? ''
+  const head = pr.head ?? `contrib/issue-${issue.number}`
+  const base = work.branch ?? ''
+  const { tracked } = pr
+  const [approved, setApproved] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const [input, setInput] = useState('')
+  const [error, setError] = useState('')
+  const [request, setRequest] = useState<number | null>(null)
+
+  // Approval belongs to one visit, one set of evidence and one destination.
+  useEffect(() => {
+    setApproved(false)
+  }, [
+    ready,
+    issue.repo,
+    issue.number,
+    issue.updatedAt,
+    generated.body,
+    reviewBlocked,
+    work.runVersion,
+    work.check?.patch,
+    title,
+    body,
+    fork,
+    head,
+    base,
+  ])
+
+  function save(patch: Partial<PRWork>) {
+    update({ pr: { ...pr, ...patch } })
+  }
+
+  async function copy(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast('已复制 PR ' + label)
+    } catch {
+      toast('请选中' + label + '并手动复制。')
+    }
+  }
+
+  // A response must merge with the latest edits, including notes typed while waiting.
+  const accept = useEffectEvent((data: Tracked) => {
+    save({ tracked: data })
+    setInput('')
+    toast(tracked ? 'PR 状态已更新' : '已关联 PR #' + data.number)
+  })
+
+  useEffect(() => {
+    if (request === null || issue.demo) return
+    const controller = new AbortController()
+    const params = new URLSearchParams({ repo: issue.repo, number: String(request) })
+    async function lookup() {
+      try {
+        const res = await fetch('/api/pr?' + params, {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]),
+          cache: 'no-store',
+        })
+        const data = await res.json()
+        if (controller.signal.aborted) return
+        if (
+          !res.ok ||
+          data.number !== request ||
+          !Object.hasOwn(states, data.state) ||
+          prNumber(data.url, issue.repo) !== request
+        ) {
+          setError(data.error || '未能核实这条 PR，请检查编号。')
+          return
+        }
+        accept(data)
+      } catch {
+        if (!controller.signal.aborted) setError('无法读取 PR，请稍后重试。')
+      } finally {
+        if (!controller.signal.aborted) setRequest(null)
+      }
+    }
+    void lookup()
+    return () => controller.abort()
+  }, [request, issue.demo, issue.repo])
+
+  const contentReady = ready && !reviewBlocked && !!title.trim() && !!body.trim()
+  const validFork = /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(fork) && !fork.includes('--')
+  const compare =
+    contentReady && !issue.demo && validFork && validBranch(head) && validBranch(base)
+      ? compareUrl(issue.repo, base, fork, head, title, body)
+      : null
+  const changed = title !== generated.title || body !== generated.body || conflict
+
+  return (
+    <div className="pr-layout">
+      <section className="card pr-editor">
+        <div className="pr-heading">
+          <GitPullRequest />
+          <h2>PR 草稿</h2>
+          <span>{issue.demo ? '本地演示' : '本地保存'}</span>
+        </div>
+        <div className="pr-pad">
+          <div className="pr-line">
+            <label htmlFor="pr-title">英文标题</label>
+            <button
+              className="text-btn"
+              disabled={props.stale || !title.trim()}
+              onClick={() => copy(title, '标题')}
+            >
+              <Copy size={15} />
+              复制标题
+            </button>
+          </div>
+          <input
+            id="pr-title"
+            lang="en"
+            value={title}
+            onChange={(e) => save({ title: e.target.value })}
+          />
+          <div className="pr-line">
+            <label htmlFor="pr-body">说明与验证记录</label>
+            <button
+              className="text-btn"
+              disabled={reviewBlocked || !body.trim()}
+              onClick={() => copy(body, '正文')}
+            >
+              <Copy size={15} />
+              复制正文
+            </button>
+          </div>
+          {conflict ? (
+            <div role="alert">
+              <p className="pr-alert">
+                旧稿的验证记录已变更或无法核实。下方显示最新草稿，确认后可从旧稿手动补入说明。
+              </p>
+              <button
+                className="btn"
+                onClick={() => save({ previousBody, body: undefined, bodyBasis: undefined })}
+              >
+                采用最新草稿并保留旧稿
+              </button>
+            </div>
+          ) : inconsistent ? (
+            <p role="alert" className="pr-alert">
+              正文的验证结论与当前记录不符。请修正 Reported result，或重新生成草稿。
+            </p>
+          ) : refreshed ? (
+            <>
+              <p role="status" className="pr-alert">
+                已同步最新验证，保留手写说明。请重新审阅。
+              </p>
+              {pr.bodyBasis && pr.bodyBasis.verification !== generated.basis.verification && (
+                <details>
+                  <summary>对照新旧验证记录</summary>
+                  <p>上次编辑时</p>
+                  <pre className="log">{pr.bodyBasis.verification}</pre>
+                  <p>最新记录</p>
+                  <pre className="log">{generated.basis.verification}</pre>
+                </details>
+              )}
+            </>
+          ) : null}
+          {previousBody && (
+            <details>
+              <summary>上次草稿 · 仅本地备查</summary>
+              <p className="pr-alert">原稿可能含历史验证或私有日志，请仅摘取可公开的内容。</p>
+              <pre className="log">{previousBody}</pre>
+            </details>
+          )}
+          <textarea
+            id="pr-body"
+            lang="en"
+            value={body}
+            readOnly={conflict}
+            onChange={(e) => save({ body: e.target.value, bodyBasis: generated.basis })}
+          />
+          <div className="pr-line pr-actions">
+            {confirm ? (
+              <>
+                <span>用当前记录替换标题和正文？</span>
+                <button className="text-btn" onClick={() => setConfirm(false)}>
+                  取消
+                </button>
+                <button
+                  className="text-btn"
+                  onClick={() => {
+                    setConfirm(false)
+                    save({
+                      title: undefined,
+                      body: undefined,
+                      bodyBasis: undefined,
+                      previousBody: pr.body ?? pr.previousBody,
+                    })
+                  }}
+                >
+                  确认替换
+                </button>
+              </>
+            ) : (
+              <>
+                <span>
+                  {changed ? '请核对手写内容和最新验证结果。' : '草稿随当前改动和验证记录更新。'}
+                </span>
+                <button className="text-btn" disabled={!changed} onClick={() => setConfirm(true)}>
+                  <RotateCcw size={15} />
+                  重新生成
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <div className="pr-side">
+        <section className="card">
+          <div className="pr-heading">
+            <ClipboardCheck />
+            <h2>提交前审核</h2>
+            <span>
+              {ready ? (work.outcome === 'skip' ? '已记录跳过原因' : '已完成前序验证') : '待完成验证'}
+            </span>
+          </div>
+          <div className="pr-pad">
+            {issue.demo ? (
+              <p>演示数据仅用于本地模拟，不会连接 GitHub 或发布 PR。</p>
+            ) : (
+              <>
+                {reminder && <p className="pr-alert">{reminder}</p>}
+                <p>
+                  请先将补丁应用到自己的 Fork，提交并推送分支。目标为{' '}
+                  <strong>
+                    {issue.repo} · {base || '待确认分支'}
+                  </strong>
+                  。
+                </p>
+                <div className="pr-refs">
+                  <label>
+                    Fork 用户名
+                    <input
+                      placeholder="GitHub 用户名"
+                      autoComplete="off"
+                      value={pr.fork ?? ''}
+                      onChange={(e) => save({ fork: e.target.value })}
+                    />
+                  </label>
+                  <label>
+                    已推送的分支
+                    <input
+                      spellCheck={false}
+                      value={head}
+                      onChange={(e) => save({ head: e.target.value })}
+                    />
+                  </label>
+                </div>
+                {((fork && !validFork) || !validBranch(head)) && (
+                  <p className="pr-alert">请检查 Fork 用户名和分支名。</p>
+                )}
+                {compare && !compare.searchParams.has('body') && (
+                  <p className="pr-alert">正文较长，链接仅预填标题。请复制正文，打开 GitHub 后粘贴。</p>
+                )}
+              </>
+            )}
+            {!issue.demo && (
+              <p className="pr-hint">
+                {work.outcome === 'skip'
+                  ? '请在正文中补充可公开的跳过原因。'
+                  : '请在正文中补充可公开的验证步骤。'}
+                原始命令和日志不会自动附带。
+              </p>
+            )}
+            <label className="check">
+              <input
+                type="checkbox"
+                disabled={!contentReady}
+                checked={approved && contentReady}
+                onChange={(e) => setApproved(e.target.checked)}
+              />
+              我已审阅改动、验证结果和 PR 内容
+            </label>
+            {!contentReady && (
+              <p className="pr-alert">
+                {props.stale
+                  ? '另一标签页已更新此任务，请先载入最新版本。'
+                  : !ready
+                    ? '请先完成前面的核对与验证。'
+                    : reviewBlocked
+                      ? '请先处理正文和最新验证记录的差异。'
+                      : '请填写标题与正文。'}
+              </p>
+            )}
+            {issue.demo ? (
+              <button
+                className="btn primary wide"
+                disabled={!contentReady || !approved || !!tracked}
+                onClick={() => {
+                  save({
+                    tracked: {
+                      number: issue.number + 1000,
+                      title,
+                      url: '',
+                      state: 'open',
+                      updatedAt: new Date().toISOString(),
+                      comments: 0,
+                    },
+                  })
+                  toast('已创建本地演示记录，未发布到 GitHub。')
+                }}
+              >
+                {tracked ? '已模拟提交 · 仅本地' : '模拟提交 PR'}
+              </button>
+            ) : (
+              <>
+                {contentReady && approved && compare ? (
+                  <a className="btn primary wide" href={compare.href} target="_blank" rel="noreferrer">
+                    前往 GitHub 预填 PR <ArrowUpRight />
+                  </a>
+                ) : (
+                  <button className="btn primary wide" disabled>
+                    前往 GitHub 预填 PR <ArrowUpRight />
+                  </button>
+                )}
+                <p className="pr-hint">
+                  标题和正文将写入 GitHub 链接，请移除敏感内容。发布需在 GitHub 确认。
+                </p>
+              </>
+            )}
+          </div>
+        </section>
+
+        <section className="card pr-track">
+          <div className="pr-heading">
+            <RefreshCw />
+            <h2>跟进 PR</h2>
+            {tracked && (
+              <span className={'pr-status pr-' + tracked.state}>
+                {issue.demo && '模拟 · '}
+                {states[tracked.state]}
+              </span>
+            )}
+          </div>
+          <div className="pr-pad">
+            {tracked ? (
+              <>
+                <div className="pr-record">
+                  {issue.demo ? (
+                    <strong>
+                      演示 #{tracked.number} · {tracked.title}
+                    </strong>
+                  ) : (
+                    <a href={tracked.url} target="_blank" rel="noreferrer">
+                      #{tracked.number} · {tracked.title} <ArrowUpRight size={15} />
+                    </a>
+                  )}
+                  <p>
+                    {tracked.comments} 条评论 · 更新于{' '}
+                    {new Date(tracked.updatedAt).toLocaleString('zh-CN')}
+                  </p>
+                </div>
+                <div className="pr-line">
+                  {issue.demo ? (
+                    <select
+                      aria-label="模拟 PR 状态"
+                      value={tracked.state}
+                      onChange={(e) =>
+                        save({
+                          tracked: {
+                            ...tracked,
+                            state: e.target.value as Tracked['state'],
+                            updatedAt: new Date().toISOString(),
+                          },
+                        })
+                      }
+                    >
+                      {Object.entries(states).map(([key, name]) => (
+                        <option key={key} value={key}>
+                          模拟 · {name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <button
+                      className="text-btn"
+                      disabled={!!request}
+                      onClick={() => {
+                        setError('')
+                        setRequest(tracked.number)
+                      }}
+                    >
+                      <RefreshCw size={15} />
+                      {request ? '更新中…' : '刷新状态'}
+                    </button>
+                  )}
+                  <button
+                    className="text-btn"
+                    disabled={!!request}
+                    onClick={() => {
+                      setError('')
+                      setApproved(false)
+                      save({ tracked: undefined })
+                      toast('已解除本地关联，保留跟进备忘。')
+                    }}
+                  >
+                    {issue.demo ? '重置模拟' : '解除关联'}
+                  </button>
+                </div>
+              </>
+            ) : issue.demo ? (
+              <p>模拟提交后，可在这里切换评审和合并状态。</p>
+            ) : (
+              <>
+                <p>已在 GitHub 提交？关联当前仓库的 PR，查看最新状态。</p>
+                <form
+                  className="pr-lookup"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    const n = prNumber(input, issue.repo)
+                    if (!n) return setError('请输入当前仓库的 PR 链接或正整数编号。')
+                    setError('')
+                    setRequest(n)
+                  }}
+                >
+                  <input
+                    aria-label="PR 链接或编号"
+                    placeholder="PR 链接或编号，例如 #123"
+                    value={input}
+                    disabled={!!request}
+                    onChange={(e) => {
+                      setInput(e.target.value)
+                      setError('')
+                    }}
+                  />
+                  <button className="btn" disabled={!input.trim() || !!request}>
+                    {request ? '查询中…' : '关联 PR'}
+                  </button>
+                </form>
+              </>
+            )}
+            {error && (
+              <p role="alert" className="pr-alert">
+                {error}
+              </p>
+            )}
+            <label className="pr-memo">
+              维护者反馈与跟进备忘
+              <textarea
+                placeholder="记录修改意见和下一步，仅保存在本地"
+                value={pr.memo ?? ''}
+                onChange={(e) => save({ memo: e.target.value })}
+              />
+            </label>
+          </div>
+        </section>
+      </div>
+    </div>
+  )
+}

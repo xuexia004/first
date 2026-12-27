@@ -1,0 +1,164 @@
+.pr-layout {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(390px, 1fr);
+  gap: 22px;
+  align-items: stretch;
+}
+.pr-side {
+  display: grid;
+  gap: 18px;
+  align-content: start;
+  min-width: 0;
+}
+.pr-heading,
+.pr-line,
+.pr-lookup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pr-heading {
+  padding: 17px 23px;
+  border-bottom: 1px solid var(--line);
+}
+.pr-heading > svg {
+  color: var(--accent);
+}
+.pr-heading > span {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+.pr-pad {
+  padding: 19px 23px 22px;
+}
+.pr-pad p,
+.pr-actions span {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.pr-pad p strong {
+  color: var(--ink);
+}
+.pr-line {
+  justify-content: space-between;
+}
+.pr-pad label:not(.check) {
+  display: block;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 630;
+}
+.pr-pad :is(input:not([type='checkbox']), textarea, select) {
+  display: block;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 450;
+  padding: 10px 12px;
+  width: 100%;
+  min-width: 0;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fffdfa;
+}
+.pr-pad input:focus-visible {
+  outline: 3px solid #e9a377;
+  outline-offset: 2px;
+}
+.pr-pad textarea {
+  resize: vertical;
+  line-height: 1.65;
+}
+.pr-editor,
+.pr-editor .pr-pad {
+  display: flex;
+  flex-direction: column;
+}
+.pr-editor .pr-pad {
+  flex: 1;
+  gap: 10px;
+}
+.pr-editor input {
+  margin-bottom: 8px;
+}
+.pr-editor #pr-body {
+  flex: 1 0 auto;
+  min-height: 310px;
+  padding: 15px 17px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+.pr-actions {
+  margin-top: 5px;
+}
+.pr-actions > span {
+  margin-right: auto;
+}
+.pr-refs {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  margin-top: 13px;
+  gap: 10px;
+}
+.pr-refs input,
+.pr-memo textarea {
+  margin-top: 6px;
+}
+.pr-side .check {
+  margin: 15px 0;
+}
+.pr-pad p.pr-alert {
+  margin: 8px 0;
+  color: var(--accent-dark);
+}
+.pr-pad .pr-hint {
+  text-align: center;
+  margin-top: 8px;
+}
+.pr-pad a.btn:hover {
+  text-decoration: none;
+}
+.pr-track .pr-line,
+.pr-lookup {
+  margin-top: 11px;
+}
+.pr-lookup input {
+  flex: 1;
+}
+.pr-track select {
+  width: auto;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+.pr-record {
+  overflow-wrap: anywhere;
+}
+.pr-record a {
+  font-weight: 650;
+}
+.pr-record p {
+  margin-top: 3px;
+}
+.pr-heading .pr-status {
+  padding: 3px 10px;
+  border-radius: 20px;
+  background: #f3eee8;
+}
+.pr-heading .pr-open {
+  color: var(--green);
+  background: #e8f4eb;
+}
+.pr-heading .pr-merged {
+  color: #775191;
+  background: #f3edfb;
+}
+.pr-memo {
+  margin-top: 17px;
+}
+.pr-memo textarea {
+  min-height: 80px;
+}

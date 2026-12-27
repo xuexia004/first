@@ -1,0 +1,174 @@
+"""Offline tests for the public scanner and the same-origin HTTP interface."""
+
+import http.client
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+import server
+
+
+META = {"full_name": "demo/tool", "private": False, "language": "Python"}
+
+
+def issue(number, comments=0):
+    return {
+        "number": number, "title": "索引更新", "body": None, "labels": [{"name": "bug"}],
+        "assignees": [{"login": "alice"}], "comments": comments, "updated_at": "2026-01-01T01:00:00Z",
+    }
+
+
+class ResponseTests(unittest.TestCase):
+    def test_lab_error_releases_slot_before_sending_response(self):
+        handler = object.__new__(server.Handler)
+        handler.path = "/api/lab"
+        slot = threading.BoundedSemaphore(1)
+        def respond(code, _):
+            self.assertEqual(code, 413)
+            self.assertTrue(slot.acquire(blocking=False))
+            slot.release()
+        handler.send_json = respond
+        with patch.dict(server.POST_SLOTS, {"/api/lab": slot}), patch.object(
+            handler, "read_json", side_effect=server.ScanError(413, "too large")
+        ):
+            handler.do_POST()
+
+
+class ScanTests(unittest.TestCase):
+    def test_untrusted_repo_names_never_reach_network(self):
+        with patch.object(server.GitHub, "get") as get:
+            for name in ("", "foo", "../foo", "foo/..", "foo/bar?x", "foo/bar#issue",
+                         "a/b/c", "https://github.com/foo/bar", "foo/b\n", "foo/%2e%2e"):
+                with self.subTest(name=name), self.assertRaises(server.ScanError) as exc:
+                    server.scan(name)
+                self.assertEqual(exc.exception.status, 400)
+            get.assert_not_called()
+
+    def test_excludes_pr_records_and_preserves_cross_repo_evidence(self):
+        pr = {
+            "event": "cross-referenced",
+            "source": {"issue": {
+                "number": 7, "title": "fix", "html_url": "https://github.com/other/lib/pull/7",
+                "state": "closed", "pull_request": {"merged_at": "2026-02-03T05:00:00Z"},
+            }},
+        }
+        comments = [
+            {"event": "commented", "user": {"login": "bob"}, "body": str(n),
+             "html_url": f"https://github.com/demo/tool/issues/3#issuecomment-{n}"}
+            for n in range(1, 5)
+        ]
+        pages = [
+            (META, False),
+            ([{"number": 4, "pull_request": {}}, issue(3, 4)], True),
+            ([issue(3, 4)], False),
+            ([], False),  # repository-wide open PR snapshot
+            ([pr, *comments[:2]], True),
+            ([pr, *comments[2:]], False),
+        ]
+        with patch.object(server.GitHub, "get", side_effect=pages):
+            result = server.scan("Demo/tool")
+        row, = result["issues"]
+        self.assertEqual(row["url"], "https://github.com/demo/tool/issues/3")
+        self.assertEqual(row["assignees"], ["alice"])
+        self.assertEqual(row["labels"], ["bug"])
+        self.assertEqual(row["language"], "Python")
+        self.assertEqual(row["body"], "")
+        self.assertEqual(row["prs"], [{"number": 7, "title": "fix",
+                                      "url": "https://github.com/other/lib/pull/7", "state": "merged"}])
+        self.assertEqual([c["body"] for c in row["discussion"]], ["4", "3", "2"])
+
+    def test_complete_empty_timeline_distinct_from_missing_evidence(self):
+        for evidence, expected in [
+            ([([], False)], ([], [])),
+            ([server.ScanError(429, "限流")], (None, None)),
+            ([([], True), ([], True)], (None, None)),
+            ([([{"event": "cross-referenced", "source": {}}], False)], (None, None)),
+        ]:
+            pages = [(META, False), ([issue(1)], False), ([], False), *evidence]
+            with self.subTest(evidence=evidence), patch.object(server.GitHub, "get", side_effect=pages):
+                row = server.scan("demo/tool")["issues"][0]
+                self.assertEqual((row["prs"], row["discussion"]), expected)
+
+    def test_limits_results_and_keeps_update_order(self):
+        def get(path):
+            if path == "/repos/demo/tool":
+                return META, False
+            if "/timeline?" in path or "/pulls?" in path:
+                return [], False
+            return [issue(i) for i in range(25, 0, -1)], True
+
+        with patch.object(server.GitHub, "get", side_effect=get):
+            result = server.scan("demo/tool")
+        self.assertEqual([i["number"] for i in result["issues"]], list(range(25, 10, -1)))
+
+    def test_rate_limit_stops_follow_up_requests(self):
+        client = server.GitHub()
+        with patch("server.build_opener") as opener:
+            request = opener.return_value.open
+            request.side_effect = HTTPError("https://api.github.com", 429, "Too many requests", {}, None)
+            for _ in range(2):
+                with self.assertRaises(server.ScanError) as exc:
+                    client.get("/repos/demo/tool")
+                self.assertEqual(exc.exception.status, 429)
+            request.assert_called_once()
+            self.assertEqual(request.call_args.args[0].get_method(), "GET")
+            self.assertEqual(request.call_args.args[0].host, "api.github.com")
+
+
+class HTTPTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        cls.worker = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.worker.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.worker.join()
+
+    def request(self, path):
+        client = http.client.HTTPConnection(*self.httpd.server_address, timeout=3)
+        try:
+            client.request("GET", path)
+            response = client.getresponse()
+            return response.status, response.read()
+        finally:
+            client.close()
+
+    def test_scan_route_success_and_github_error(self):
+        with patch.object(server.GitHub, "get", side_effect=[(META, False), ([], False)]):
+            status, body = self.request("/api/scan?repo=demo%2Ftool")
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["issues"], [])
+            self.assertIn("scannedAt", json.loads(body))
+        with patch.object(server.GitHub, "get", side_effect=server.ScanError(404, "找不到仓库")):
+            status, body = self.request("/api/scan?repo=demo/tool")
+            self.assertEqual(status, 404)
+            self.assertEqual(json.loads(body), {"error": "找不到仓库"})
+
+    def test_rejects_duplicate_repo_arguments(self):
+        status, body = self.request("/api/scan?repo=demo/tool&repo=other/lib")
+        self.assertEqual(status, 400)
+        self.assertIn("error", json.loads(body))
+
+    def test_serves_only_dist_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            dist = Path(root) / "dist"
+            dist.mkdir()
+            (dist / "index.html").write_text("<main>hello</main>")
+            (dist.parent / "private").write_text("secret")
+            (dist / "external").symlink_to(dist.parent / "private")
+            with patch.object(server, "DIST", dist):
+                self.assertEqual(self.request("/"), (200, b"<main>hello</main>"))
+                for path in ("/%2e%2e/private", "/external", "/missing"):
+                    self.assertEqual(self.request(path)[0], 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

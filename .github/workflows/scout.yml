@@ -1,0 +1,28 @@
+name: ContribLens Scout
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: Public GitHub repository (owner/repo)
+        required: true
+        type: string
+  schedule:
+    - cron: '17 1 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  scout:
+    if: github.event_name == 'workflow_dispatch' || vars.CONTRIBLENS_REPO != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Summarize open issues
+        env:
+          TARGET_REPO: ${{ inputs.repo || vars.CONTRIBLENS_REPO }}
+        run: python3 -B scout.py -- "$TARGET_REPO" >> "$GITHUB_STEP_SUMMARY"

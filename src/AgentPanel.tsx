@@ -1,0 +1,507 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  ArrowRight,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  CircleAlert,
+  ClipboardList,
+  Code2,
+  Compass,
+  FilePenLine,
+  FlaskConical,
+  GitPullRequest,
+  LoaderCircle,
+  MessageSquarePlus,
+  Search,
+  Settings2,
+  Sparkles,
+  Square,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
+import type { Issue } from './types'
+import { issueId, repoName, score, useLocal, type Note } from './model'
+import { api, stages } from './workflow'
+import { scoreParts } from './recommend'
+import type { SearchResult } from './search'
+import { contributionTools, guidedPlan, localPlanner, type Focus, type Findings } from './tasks'
+import { runPi, type Trace } from './pi'
+
+type Props = {
+  focus: Focus
+  close: () => void
+  open: (i: Issue, change?: Partial<Note>) => void
+  showResults: (r: SearchResult) => void
+  onSearch: () => void
+  preferences: () => void
+}
+type Turn = { q: string; answer: string; trace: Trace[]; error?: boolean; mode: string }
+type Suggestion = [string, LucideIcon]
+const showcase = import.meta.env.MODE === 'showcase'
+const discovery: Suggestion[] = [
+  ...(!showcase ? [['按偏好搜索 GitHub', Search] as Suggestion] : []),
+  ['推荐当前列表前 3 条', Compass],
+  ['分析当前 Issue', ClipboardList],
+]
+function suggestions({ workspace, issue, note }: Focus): Suggestion[] {
+  if (!workspace)
+    return issue
+      ? [...discovery, ...(issue.demo ? [['演练修复与验证', FlaskConical] as Suggestion] : [])]
+      : discovery.slice(0, 2)
+  const tools: Suggestion[] = [
+    ['分析当前 Issue', ClipboardList],
+    ['起草英文留言', FilePenLine],
+    ['调查相关源码', Code2],
+    issue?.demo ? ['演练修复与验证', FlaskConical] : ['生成修改建议', Sparkles],
+    ['检查当前补丁', FlaskConical],
+    ['准备 PR 草稿', GitPullRequest],
+    ['跟进 PR', GitPullRequest],
+    ['下一步做什么', Compass],
+  ]
+  return [
+    [0, 1, 2, 3],
+    [2, 3, 0, 7],
+    [3, 4, 2, 7],
+    [4, 5, 7, 2],
+    [5, 6, 7, 0],
+  ][note?.work?.step ?? 0].map((k) => tools[k])
+}
+function fingerprint(focus: Focus) {
+  const { step, touched, ...work } = focus.note?.work ?? {}
+  return JSON.stringify([focus.issue, work, focus.note?.verified, focus.note?.draft])
+}
+function Steps({ steps }: { steps: Trace[] }) {
+  if (!steps.length) return null
+  return (
+    <div className="pi-trace">
+      {steps.map(({ state, label }) => (
+        <span key={label}>
+          {state === 'running' ? (
+            <LoaderCircle className="pi-spin" size={14} />
+          ) : state === 'done' ? (
+            <Check size={14} />
+          ) : (
+            <CircleAlert size={14} />
+          )}
+          {label}
+        </span>
+      ))}
+    </div>
+  )
+}
+export default function AgentPanel({ focus, open, close, showResults, onSearch, preferences }: Props) {
+  const { issue, skills, note } = focus
+  const context = issue ? issueId(issue) : 'overview'
+  const [turns, setTurns, storageError] = useLocal<Turn[]>('pi:' + context, [])
+  const [current, setCurrent] = useState<{ data: Findings; base: string }>()
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState('')
+  const [trace, setTrace] = useState<Trace[]>([])
+  const [model, setModel] = useState('')
+  const [useModel, setUseModel] = useState(false)
+  const [showInfo, setShowInfo] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const [wide, setWide] = useState(false)
+  const controller = useRef<AbortController | null>(null)
+  const scroll = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
+  const choices = suggestions(focus)
+  useEffect(() => {
+    const ctrl = new AbortController()
+    api<{ model: string }>('assistant', undefined, ctrl.signal)
+      .then((c) => setModel(c.model))
+      .catch(() => {})
+    input.current?.focus({ preventScroll: true })
+    return () => {
+      ctrl.abort()
+      controller.current?.abort()
+    }
+  }, [])
+  useEffect(() => {
+    function escape(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) close()
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [close])
+  useEffect(() => {
+    const el = scroll.current
+    if (!el) return
+    const last = el.querySelectorAll<HTMLElement>('.pi-turn')[turns.length - 1]
+    el.scrollTop = busy || confirm || !last ? el.scrollHeight : Math.max(0, last.offsetTop - 15)
+  }, [turns, busy, trace, confirm])
+  function finish(turn: Turn) {
+    setTurns((prev) => [...prev.slice(-9), turn])
+  }
+  async function send(q: string, quick = false) {
+    const text = q.trim()
+    if (!text || busy) return
+    setMessage('')
+    setCurrent(undefined)
+    setConfirm(false)
+    setShowInfo(false)
+    setWide(false)
+    const plan = guidedPlan(text)
+    const conversational = useModel && !quick
+    const mode = conversational ? model : '快捷任务'
+    const request = { q: text, mode, trace: [] }
+    if (!conversational && !plan.length) {
+      finish({
+        ...request,
+        answer: showcase
+          ? '可以试试“分析当前 Issue”“推荐当前列表前 3 条”或“演练修复与验证”。演示版使用内置快捷任务。'
+          : '快捷模式支持搜索、推荐、分析、调查、留言、检查补丁和准备 PR。试试“帮我找 Python 新手任务”。开放式问答需要启用模型。',
+      })
+      return
+    }
+    if (!useModel && !issue?.demo && plan.includes('suggest_patch') && !plan.includes('find_source')) {
+      finish({
+        ...request,
+        answer:
+          '真实代码建议需要本机模型。你可以先手动修改，再让我检查补丁。点击下方的“快捷任务”查看模型配置。',
+      })
+      return
+    }
+    const ctrl = new AbortController()
+    controller.current = ctrl
+    setBusy(text)
+    setTrace([])
+    const data: Findings = {}
+    const base = fingerprint(focus)
+    let steps: Trace[] = []
+    try {
+      const answer = await runPi({
+        text,
+        tools: contributionTools(focus, text, data, useModel),
+        plan,
+        signal: ctrl.signal,
+        history: turns
+          .filter((t) => !t.error)
+          .flatMap((t) => [
+            { role: 'user' as const, content: t.q },
+            { role: 'assistant' as const, content: t.answer.slice(0, 2600) },
+          ]),
+        decide: conversational
+          ? async (history, tools, signal) => {
+              const picked = data.ranked?.map((i) => [
+                i.repo,
+                i.number,
+                i.title,
+                score(i, skills),
+                i.pending ? '待核实' : '已有快照',
+              ])
+              const recent = picked
+                ? [
+                    ...history,
+                    {
+                      role: 'user' as const,
+                      content: '候选项数据\n' + JSON.stringify(picked).slice(0, 2400),
+                    },
+                  ]
+                : history
+              return localPlanner(focus)(recent, tools, signal)
+            }
+          : undefined,
+        onTrace: (t) => {
+          if (!ctrl.signal.aborted) {
+            steps = t
+            setTrace(t)
+          }
+        },
+      })
+      if (ctrl.signal.aborted) return
+      setCurrent({ data, base })
+      finish({ ...request, answer: answer || '任务已完成，请查看结果。', trace: steps })
+    } catch (e) {
+      if (!ctrl.signal.aborted)
+        finish({
+          ...request,
+          answer: e instanceof Error ? e.message : '操作未完成，请重试。',
+          trace: steps,
+          error: true,
+        })
+    } finally {
+      if (!ctrl.signal.aborted) {
+        setBusy('')
+        controller.current = null
+      }
+    }
+  }
+  function stop() {
+    controller.current?.abort()
+    controller.current = null
+    setBusy('')
+    setTrace([])
+    setCurrent(undefined)
+  }
+  const { preview, ranked, next, search, source } = current?.data ?? {}
+  const target = current?.data.issue
+  const stale = !!current && (!!preview || next !== undefined) && current.base !== fingerprint(focus)
+  const overwrite =
+    preview &&
+    ((preview.change.draft !== undefined && note?.draft !== undefined) ||
+      (preview.change.work?.edited !== undefined &&
+        note?.work?.edited !== undefined &&
+        preview.change.work?.edited !== note.work.edited) ||
+      (preview.change.work?.pr &&
+        (note?.work?.pr?.title !== undefined || note?.work?.pr?.body !== undefined)))
+  function apply() {
+    if (!target || !preview || stale) return
+    if (overwrite && !confirm) {
+      setConfirm(true)
+      return
+    }
+    open(target, preview.change)
+    setCurrent(undefined)
+    setConfirm(false)
+    setTurns((prev) =>
+      prev.map((t, k) =>
+        k === prev.length - 1
+          ? { ...t, trace: [...t.trace, { label: '已应用到本地工作区', state: 'done' }] }
+          : t,
+      ),
+    )
+  }
+  const actions = (small: boolean) => (
+    <div className={small ? 'pi-quick' : 'pi-choices'}>
+      {choices.map(([name, Icon]) => (
+        <button disabled={!!busy} key={name} onClick={() => send(name, true)}>
+          <Icon size={16} />
+          {name}
+          {!small && <ArrowRight size={15} />}
+        </button>
+      ))}
+    </div>
+  )
+  return (
+    <aside className="pi-shell" aria-label="Pi 助手">
+      <div className="pi-head">
+        <span className="pi-orb">
+          <Sparkles size={16} />
+        </span>
+        <h2>Pi 助手</h2>
+        <button
+          className="icon"
+          disabled={!!busy}
+          title="清空当前对话"
+          aria-label="清空当前对话"
+          onClick={() => {
+            setTurns([])
+            setCurrent(undefined)
+            setMessage('')
+            setShowInfo(false)
+          }}
+        >
+          <MessageSquarePlus />
+        </button>
+        <button className="icon" title="关闭助手" aria-label="关闭助手" onClick={close}>
+          <X />
+        </button>
+      </div>
+      <div className="pi-context">
+        <i />{' '}
+        {search ? (
+          <>
+            <b>GitHub 搜索</b> · 公开 Issue
+          </>
+        ) : issue ? (
+          <>
+            <b title={issue.repo}>{repoName(issue)}</b>#{issue.number}
+            {issue.demo ? ' · 演示' : ''}
+          </>
+        ) : (
+          '发现 Issue'
+        )}
+        {!search && focus.workspace && <span>{stages[note?.work?.step ?? 0]}</span>}
+      </div>
+      <div className="pi-content" ref={scroll} aria-live="polite">
+        {!turns.length && !busy ? (
+          <div className="pi-intro">
+            <div className="pi-emblem">
+              <div className="pi-orb">
+                <Sparkles size={29} />
+              </div>
+            </div>
+            <h3>{focus.workspace ? '这一步需要什么帮助？' : '想从哪个任务开始？'}</h3>
+            <p>
+              {focus.workspace
+                ? '我可以调查源码、检查补丁并起草 PR。'
+                : '我会按你的偏好找 Issue，也能陪你完成一次贡献。'}
+            </p>
+            {actions(false)}
+            <button className="pi-profile" onClick={preferences}>
+              <Settings2 size={15} />
+              {skills.join(' · ') || '设置推荐偏好'}
+            </button>
+          </div>
+        ) : (
+          turns.map((t, j) => (
+            <div className="pi-turn" key={j}>
+              <div className="pi-user">{t.q}</div>
+              <div className="pi-by">
+                <Sparkles size={15} /> Pi <span>{t.mode}</span>
+              </div>
+              <Steps steps={t.trace} />
+              <div className={'pi-answer' + (t.error ? ' pi-fail' : '')}>{t.answer}</div>
+              {t.error && (
+                <button
+                  className="text-btn"
+                  disabled={!!busy}
+                  onClick={() => send(t.q, t.mode === '快捷任务')}
+                >
+                  重试
+                </button>
+              )}
+            </div>
+          ))
+        )}
+        {busy && (
+          <div className="pi-pending">
+            <div className="pi-user">{busy}</div>
+            <Steps steps={trace} />
+            <LoaderCircle className="pi-spin" size={16} />
+            正在处理…
+          </div>
+        )}
+        {ranked?.map((i) => (
+          <button className="pi-issue" key={issueId(i)} onClick={() => open(i)}>
+            <span>
+              {repoName(i)} #{i.number}
+              <strong>{score(i, skills)} 分</strong>
+            </span>
+            <b>{i.title}</b>
+            <small>
+              {scoreParts(i, skills)
+                .filter((p) => p.points)
+                .map((p) => p.label)
+                .join(' · ') || '未匹配偏好'}
+            </small>
+          </button>
+        ))}
+        {search && (
+          <button
+            className="text-btn pi-more"
+            onClick={() => {
+              showResults(search)
+              close()
+            }}
+          >
+            查看全部结果
+            <ArrowRight size={16} />
+          </button>
+        )}
+        {source && (
+          <a className="pi-more" href={source.url + '#L' + source.line} target="_blank" rel="noreferrer">
+            在 GitHub 查看第 {source.line} 行 ↗
+          </a>
+        )}
+        {preview?.text && (
+          <pre className={'pi-preview' + (wide ? ' pi-expanded' : '')}>{preview.text}</pre>
+        )}
+        {preview?.text && preview.text.length > 440 && (
+          <button className="text-btn" onClick={() => setWide((v) => !v)}>
+            {wide ? '收起预览' : '展开预览'}
+          </button>
+        )}
+        {stale ? (
+          <p className="pi-note">工作区内容已更新，请重新运行任务。</p>
+        ) : target && preview ? (
+          <div className="pi-apply">
+            {confirm && (
+              <p>
+                此操作将替换已有内容。
+                <button className="text-btn" onClick={() => setConfirm(false)}>
+                  取消
+                </button>
+              </p>
+            )}
+            <button className="btn primary" onClick={apply}>
+              {confirm ? '确认替换' : preview.label}
+              <ArrowRight size={15} />
+            </button>
+          </div>
+        ) : (
+          target &&
+          next !== undefined && (
+            <button className="text-btn pi-more" onClick={() => open(target, { work: { step: next } })}>
+              前往{stages[next]}
+              <ArrowRight size={15} />
+            </button>
+          )
+        )}
+        {storageError && <p className="pi-note">本地存储已满，当前对话可能在刷新后丢失。</p>}
+      </div>
+      <div className="pi-base">
+        {!!turns.length && actions(true)}
+        {showInfo && (
+          <div className="pi-info">
+            使用开源 Pi Agent Core。快捷任务由规则匹配，无需模型。
+            {showcase
+              ? '演示数据和所有工具均在浏览器内运行。'
+              : model
+                ? '服务端 Ollama 会读取最近对话、任务摘要和工具结果。生成代码建议时会读取所选文件。搜索词会发往 GitHub。'
+                : '搜索词会发往 GitHub。配置 CONTRIBLENS_OLLAMA_MODEL 并重启服务后可使用 Ollama。'}
+          </div>
+        )}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            void send(message)
+          }}
+        >
+          <textarea
+            aria-label="向 Pi 提问"
+            maxLength={1200}
+            ref={input}
+            rows={2}
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                void send(message)
+              }
+            }}
+            placeholder={focus.workspace ? '例如，帮我检查补丁…' : showcase ? '例如，推荐当前列表前 3 条…' : '例如，帮我找 Python 新手任务…'}
+          />
+          <div className="pi-controls">
+            {model ? (
+              <select
+                aria-label="助手模式"
+                disabled={!!busy}
+                value={useModel ? 'model' : 'guided'}
+                onChange={(e) => {
+                  setUseModel(e.target.value === 'model')
+                  setShowInfo(e.target.value === 'model')
+                }}
+              >
+                <option value="guided">快捷任务</option>
+                <option value="model">{model}</option>
+              </select>
+            ) : (
+              <button type="button" onClick={() => setShowInfo(!showInfo)}>
+                快捷任务 <ChevronDown size={13} />
+              </button>
+            )}
+            {!showcase && (
+              <button type="button" title="搜索 GitHub" aria-label="打开搜索条件" onClick={onSearch}>
+                <Search size={16} />
+              </button>
+            )}
+            {busy ? (
+              <button type="button" className="pi-send" title="停止" aria-label="停止" onClick={stop}>
+                <Square size={13} fill="currentColor" />
+              </button>
+            ) : (
+              <button className="pi-send" disabled={!message.trim()} aria-label="发送">
+                <ArrowUp size={18} />
+              </button>
+            )}
+          </div>
+        </form>
+        <div className="pi-foot">Pi Agent Core · 写入前由你确认</div>
+      </div>
+    </aside>
+  )
+}

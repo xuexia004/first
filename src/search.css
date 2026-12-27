@@ -1,0 +1,59 @@
+dialog:has(.github-search) {
+  width: 548px;
+}
+.github-search fieldset {
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.query-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.query-heading .text-btn {
+  gap: 5px;
+  font-size: 13px;
+}
+.query-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 18px;
+  margin: 18px 0 6px;
+}
+.query-grid .field {
+  margin: 0;
+}
+.query-grid select {
+  cursor: pointer;
+}
+.query-preview {
+  border-radius: 12px;
+  padding: 13px 15px;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--muted);
+  background: #f7f1e9;
+}
+.query-preview span:first-child {
+  flex: none;
+  font-weight: 620;
+}
+.query-preview code {
+  font-size: 12px;
+  line-height: 1.65;
+  color: #704e31;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.query-spinner {
+  animation: query-spin 1s linear infinite;
+}
+@keyframes query-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

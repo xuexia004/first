@@ -1,0 +1,158 @@
+"""Exercise real text patches and Git, with no dependency on a Docker daemon."""
+
+import hashlib
+import io
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import contriblens_cli as cli
+from lab import run_lab
+
+
+def check(path, original, edited, **options):
+    return run_lab(dict(action="check", path=path, original=original, edited=edited, **options))
+
+
+class LabTests(unittest.TestCase):
+    def test_timeout_requires_both_the_default_and_an_override(self):
+        doc = run_lab({"action": "example", "number": 218, "title": "Document client timeout defaults"})
+        before, after = doc["original"], doc["suggested"]
+        baseline = check(doc["path"], before, before, example=218)
+        self.assertEqual(baseline["patch"], "")
+        self.assertFalse(baseline["baseline"]["passed"])
+        self.assertEqual(baseline["baseline"], baseline["result"])
+        for partial in [after.replace("30 seconds", "15 seconds"), after.replace("timeout=60", "timeout=30")]:
+            self.assertFalse(check(doc["path"], before, partial, example=218)["result"]["passed"])
+        full = check(doc["path"], before, after, example=218)
+        self.assertTrue(full["result"]["passed"])
+        self.assertTrue(all(c["passed"] for c in full["checks"]))
+
+    def test_other_examples_only_check_the_case_document(self):
+        doc = run_lab({"action": "example", "number": 164, "title": "Structured output"})
+        self.assertIn("Structured output", doc["suggested"])
+        report = check(doc["path"], doc["original"], doc["suggested"], example=164)
+        self.assertFalse(report["baseline"]["passed"])
+        self.assertTrue(report["result"]["passed"])
+        self.assertIn("示例文档", report["result"]["output"])
+
+    def test_static_checks_do_not_run_user_code_or_claim_a_test_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            marker = Path(folder, "unexpected")
+            text = f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+            report = check("src/task.py", "", text, command="ignored")
+            self.assertTrue(all(c["passed"] for c in report["checks"]))
+            self.assertNotIn("baseline", report)
+            self.assertNotIn("result", report)
+            self.assertFalse(marker.exists())
+
+    def test_invalid_syntax_and_risk_findings(self):
+        for path, text, name in [
+            ("x.py", "def broken(:", "Python 语法"),
+            ("x.json", '{"value":NaN}', "JSON 语法"),
+            ("x.toml", "name = ", "TOML 语法"),
+            ("x.txt", "<<<<<<< HEAD\n", "冲突标记"),
+            ("x.txt", 'api_key = "examplevalue"', "敏感信息"),
+        ]:
+            with self.subTest(path=path, name=name):
+                items = check(path, "", text)["checks"]
+                self.assertIn(name, [item["name"] for item in items if not item["passed"]])
+
+    def test_rejects_unsafe_paths_and_invalid_requests(self):
+        for path in ["/etc/file", "../foo", ".git/config", "x/.GIT/HEAD", "a//b", "x\tfoo",
+                     "x\n+++ b/other", "a\\b", "C:foo", ".", None]:
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                check(path, "", "ok")
+        for request in [{"action": "run"}, {"action": "example", "number": True, "title": "X"}, []]:
+            with self.assertRaises(ValueError):
+                run_lab(request)
+        for value in [False, "\x00", "x" * 256_001]:
+            with self.assertRaises(ValueError):
+                check("abc.py", value, "1")
+
+    def test_git_apply_roundtrips_patch_bytes_and_counts_changed_lines(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "示例 file.txt")
+            for before, after in [
+                ("a\r\nb\r\n", "a\r\n--- b\r\n"),
+                ("abc\nend", "abc\nend\n"),
+                ("one\u2028two", "one\u2028three"),
+                ("first\n+++ test\nlast", "first\nnew\nlast"),
+            ]:
+                with self.subTest(before=before):
+                    report = check(path.name, before, after)
+                    self.assertEqual((report["added"], report["removed"]), (1, 1))
+                    path.write_bytes(before.encode())
+                    subprocess.run(["git", "apply", "-"], input=report["patch"].encode(), cwd=folder, check=True)
+                    self.assertEqual(path.read_bytes(), after.encode())
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.repo = Path(folder.name)
+        cli._git(self.repo, "init", "-q", "--template=")
+        self.source = self.repo / "calc.py"
+        self.source.write_text("x = 1\n")
+        (self.repo / ".env").write_text("SAMPLE=true")
+        cli._git(self.repo, "add", ".")
+        cli._git(self.repo, "-c", "user.name=Demo", "-c", "user.email=test@example.invalid",
+                 "commit", "-qm", "fixture")
+        self.source.write_text("uncommitted work")
+        (self.repo / "local.txt").touch()
+        self.diff = check("calc.py", "x = 1\n", "x = 2\n")["patch"].encode()
+
+    def test_check_and_apply_on_head_without_touching_user_files(self):
+        snapshots = []
+
+        def fake_run(directory, image, command):
+            self.assertEqual([item.name for item in directory.iterdir()], ["calc.py"])
+            snapshots.append((directory / "calc.py").read_text())
+            return {"passed": len(snapshots) == 2, "exitCode": 2 - len(snapshots), "output": ""}
+
+        with patch.object(cli, "_run_container", side_effect=fake_run):
+            record = cli.verify(self.repo, self.diff, "test-image", ["python", "-m", "unittest"])
+        self.assertEqual(snapshots, ["x = 1\n", "x = 2\n"])
+        self.assertFalse(record["baseline"]["passed"])
+        self.assertTrue(record["result"]["passed"])
+        self.assertEqual(record["patchSha256"], hashlib.sha256(self.diff).hexdigest())
+        self.assertEqual(self.source.read_text(), "uncommitted work")
+
+    def test_mismatched_patch_never_starts_a_container(self):
+        with patch.object(cli, "_run_container") as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                cli.verify(self.repo, self.diff.replace(b"x = 1", b"x = 3"), "test-image", ["test"])
+            run.assert_not_called()
+
+    def test_docker_flags_and_zero_test_detection(self):
+        with tempfile.TemporaryDirectory() as folder, patch("subprocess.Popen") as popen:
+            proc = popen.return_value.__enter__.return_value
+            proc.wait.return_value = 0
+            proc.stdout = io.BytesIO(b"Ran 0 tests in 0.01s\nOK")
+            result = cli._run_container(Path(folder), "test-image", ["python", "-m", "unittest"])
+            self.assertFalse(result["passed"])
+            args = popen.call_args.args[0]
+            for flag in ["--network=none", "--cap-drop=ALL", "--read-only", "--pull=never", "--user=65534:65534"]:
+                self.assertIn(flag, args)
+            self.assertNotIn(folder, str(args))
+            self.assertEqual(args[-3:], ["python", "-m", "unittest"])
+
+    def test_docker_failure_never_falls_back_to_the_host(self):
+        with tempfile.TemporaryDirectory() as folder, patch("subprocess.Popen", side_effect=FileNotFoundError) as spawn:
+            with self.assertRaises(FileNotFoundError):
+                cli._run_container(Path(folder), "test-image", ["untrusted-command"])
+            self.assertEqual(spawn.call_count, 1)
+            self.assertEqual(spawn.call_args.args[0][:2], ["docker", "run"])
+
+    def test_timeout_removes_only_the_named_container(self):
+        with tempfile.TemporaryDirectory() as folder, patch("subprocess.Popen") as popen, patch("subprocess.run") as run:
+            proc = popen.return_value.__enter__.return_value
+            proc.stdout = io.BytesIO()
+            proc.wait.side_effect = subprocess.TimeoutExpired("docker", 120)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                cli._run_container(Path(folder), "test-image", ["test"])
+            args = popen.call_args.args[0]
+            self.assertEqual(run.call_args.args[0], ["docker", "rm", "-f", args[args.index("--name") + 1]])
