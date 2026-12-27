@@ -122,7 +122,7 @@ class Offline:
             return None
         if path == "/api/evidence":
             return {
-                **issue, "pending": False, "prCheck": {"timeline": "complete", "open": "complete"},
+                **issue, "body": BODY, "pending": False, "prCheck": {"timeline": "complete", "open": "complete"},
                 "prs": [{"number": 72, "title": "Related change", "url": url + "/pull/72",
                          "state": "open", "reference": f"Closes #{issue['number']}"}],
                 "discussion": [],

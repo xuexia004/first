@@ -19,6 +19,7 @@ import type { Issue, PullReference } from './types'
 
 import { IssueStory } from './IssueStory'
 import { Repository } from './Repository'
+import { evidenceNotice, type StatusListener } from './workflow'
 
 const headings = ['Issue 原文', '负责人和关联 PR', '近期讨论']
 function PRLink({ pr }: { pr: PullReference }) {
@@ -93,6 +94,7 @@ export function Review({
   toast,
   refresh,
   refreshing,
+  onStatus,
 }: {
   issue: Issue
   note?: Note
@@ -101,14 +103,16 @@ export function Review({
   toast: (message: string) => void
   refresh?: () => void
   refreshing?: boolean
+  onStatus: StatusListener
 }) {
   const [source, setSource] = useState(0)
   const [editing, setEditing] = useState(false)
   const [copied, setCopied] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const timer = useRef<number | undefined>(undefined)
-  const checks = note?.verified || []
-  const original = draftText(issue)
+  const notice = evidenceNotice(issue, note?.work ?? {})
+  const checks = notice ? [] : note?.verified || []
+  const original = notice ? '' : draftText(issue)
   const value = note?.draft ?? original
   const summaries = [
     repoName(issue) + ' #' + issue.number,
@@ -134,7 +138,7 @@ export function Review({
 
   return (
     <div className="review-grid story-layout">
-      <IssueStory issue={issue} work={note?.work} refresh={refresh} refreshing={refreshing} />
+      <IssueStory issue={issue} work={note?.work} refresh={refresh} refreshing={refreshing} onStatus={onStatus} />
       <div className="story-side">
         <Repository full issue={issue} />
         <section className="card evidence">
@@ -149,6 +153,7 @@ export function Review({
             )}
             <span className="progress">已核对 {checks.length} / 3</span>
           </header>
+          {notice && <p role="alert" className="pr-alert">{notice}</p>}
           <div className="evidence-list">
             {headings.map((s, i) => (
               <section key={s} className={source === i ? 'expanded' : ''}>
@@ -173,7 +178,7 @@ export function Review({
                     <label className="check">
                       <input
                         type="checkbox"
-                        disabled={issue.pending || refreshing}
+                        disabled={!!notice || refreshing}
                         checked={checks.includes(i)}
                         onChange={(e) =>
                           update({
@@ -212,7 +217,7 @@ export function Review({
             />
           ) : (
             <div className="draft-body" lang="en">
-              {value === original ? (
+              {notice && !value ? <p>{notice}</p> : value === original ? (
                 value.split('\n\n').map((p, i) => (
                   <p key={i}>
                     <span className={source === 0 && i === 1 ? 'marked' : ''}>{p}</span>
@@ -249,6 +254,7 @@ export function Review({
             {note?.draft === undefined ? (
               <button
                 className="text-btn"
+                  disabled={!value.trim()}
                 onClick={() => {
                   update({ draft: value })
                   toast('已加入草稿箱')
@@ -289,7 +295,7 @@ export function Review({
               <LockKeyhole />
               仅复制文本，不会发布到 GitHub
             </span>
-            <button className="btn primary" onClick={copy} disabled={!value.trim()}>
+            <button className="btn primary" onClick={copy} disabled={!!notice || !value.trim()}>
               {copied ? <Check /> : <Copy />}
               {copied ? '已复制' : '复制草稿'}
             </button>

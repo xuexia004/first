@@ -110,7 +110,8 @@ def mock_public_info(page, url, repo, issue):
         "repo": repo, "number": number, "title": issue["title"], "body": issue["body"],
         "url": f"https://github.com/{repo}/issues/{number}", "state": "open", "author": "test-author",
         "createdAt": "2025-11-10T00:00:00Z", "updatedAt": issue.get("updatedAt") or issue["updated_at"],
-        "comments": 0, "labels": issue["labels"], "assignees": [], "events": [], "page": 1, "hasNext": False,
+        "comments": 0, "labels": issue["labels"], "assignees": issue["assignees"],
+        "events": [], "page": 1, "hasNext": False,
     }))
 
 
@@ -131,7 +132,7 @@ def search(page, url):
         route.fulfill(json={"query": query, "issues": [issue], "scannedAt": timestamp,
                             "total": 1, "incomplete": False})
 
-    mock_public_info(page, url, issue["repo"], issue)
+    mock_public_info(page, url, issue["repo"], {**issue, "assignees": ["alice"]})
     page.route("**/api/search?*", results)
     page.goto(url + "/?demo=1")
     aside = panel(page)

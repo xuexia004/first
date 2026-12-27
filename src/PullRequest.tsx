@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useState } from 'react'
 import { ArrowUpRight, ClipboardCheck, Copy, GitPullRequest, RefreshCw, RotateCcw } from 'lucide-react'
-import { generatePR, prReminder, states, type StageProps, type Tracked, type PRWork } from './workflow'
+import { changeTracking, evidenceNotice, generatePR, prReminder, states, type StageProps, type Tracked, type PRWork } from './workflow'
 import { reviewDraft } from './prDraft'
 import { Select } from './SelectMenu'
 
@@ -49,8 +49,9 @@ export function PullRequest(props: StageProps) {
   const title = pr.title ?? generated.title
   const { body, refreshed, conflict, inconsistent } = reviewDraft(work, generated)
   const previousBody = conflict ? pr.body : pr.previousBody
-  const reviewBlocked = props.stale || conflict || inconsistent
-  const reminder = prReminder(issue)
+  const notice = evidenceNotice(issue, work)
+  const reviewBlocked = props.stale || !!notice || conflict || inconsistent
+  const reminder = !notice && prReminder(issue)
   const fork = pr.fork?.trim() ?? ''
   const head = pr.head ?? `contrib/issue-${issue.number}`
   const base = work.branch ?? ''
@@ -95,7 +96,7 @@ export function PullRequest(props: StageProps) {
 
   // A response must merge with the latest edits, including notes typed while waiting.
   const accept = useEffectEvent((data: Tracked) => {
-    save({ tracked: data })
+    save(changeTracking(pr, data))
     setInput('')
     toast(tracked ? 'PR 状态已更新' : '已关联 PR #' + data.number)
   })
@@ -441,8 +442,8 @@ export function PullRequest(props: StageProps) {
                     onClick={() => {
                       setError('')
                       setApproved(false)
-                      save({ tracked: undefined })
-                      toast('已解除本地关联，保留跟进备忘。')
+                      save(issue.demo ? { tracked: undefined } : changeTracking(pr))
+                      toast('已解除关联，保留跟进备忘。')
                     }}
                   >
                     {issue.demo ? '重置模拟' : '解除关联'}
@@ -493,6 +494,17 @@ export function PullRequest(props: StageProps) {
                 onChange={(e) => save({ memo: e.target.value })}
               />
             </label>
+            {!!pr.memoHistory?.length && (
+              <details>
+                <summary>其他 PR 的备忘（{pr.memoHistory.length}）</summary>
+                {pr.memoHistory.map(({ number, memo }) => (
+                  <div key={number}>
+                    <strong>PR #{number}</strong>
+                    <pre className="log">{memo}</pre>
+                  </div>
+                ))}
+              </details>
+            )}
           </div>
         </section>
       </div>

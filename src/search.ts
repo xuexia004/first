@@ -161,6 +161,7 @@ export async function searchIssues(query: string, signal?: AbortSignal): Promise
   const guard = signal ? AbortSignal.any([signal, timeout]) : timeout
   try {
     const res = await fetch('/api/search?' + new URLSearchParams({ q }), { signal: guard })
+    if (res.status === 401) throw Error('站点访问已过期，请刷新页面并重新登录后重试。')
     const data = await res.json()
     guard.throwIfAborted()
     if (!res.ok || !Array.isArray(data?.issues)) throw Error(data?.error || '无法获取搜索结果。')
@@ -169,7 +170,7 @@ export async function searchIssues(query: string, signal?: AbortSignal): Promise
     signal?.throwIfAborted()
     if (timeout.aborted) throw Error('搜索超时，请稍后重试。')
     if (err instanceof TypeError || err instanceof SyntaxError)
-      throw Error('无法连接搜索服务，请检查本地服务。')
+      throw Error('搜索服务暂时不可用，请稍后重试。')
     throw err
   }
 }

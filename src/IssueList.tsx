@@ -2,7 +2,7 @@ import { Repository } from './Repository'
 import { dateText } from './discovery'
 import type { MatchProfile } from './recommend'
 import { stages } from './workflow'
-import { Fragment, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
 import {
   ArrowDownWideNarrow,
   ArrowRight,
@@ -83,7 +83,8 @@ type ListProps = {
   selection: Issue | undefined
   page: number
   go: (page: number) => void
-  select: (issue: Issue) => void
+  expanded: boolean
+  select: (issue: Issue, expand: boolean) => void
   save: (i: Issue) => void
   repo: string
   setRepo: (s: string) => void
@@ -103,6 +104,7 @@ export function IssueList({
   selection,
   page,
   go,
+  expanded,
   select,
   save,
   repo,
@@ -114,13 +116,12 @@ export function IssueList({
   drafts,
 }: ListProps) {
   const compact = useSyncExternalStore(listenToScreen, () => smallScreen.matches)
-  const [expanded, setExpanded] = useState('')
   const rows = items.slice(page * pageSize, (page + 1) * pageSize)
   const pages = Math.ceil(items.length / pageSize)
   const ref = useRef<HTMLDivElement>(null)
 
   function move(e: KeyboardEvent, i: number) {
-    if (!compact && e.key === 'Enter' && selection === rows[i]) {
+    if (!compact && e.key === 'Enter' && selection && issueId(selection) === issueId(rows[i])) {
       e.preventDefault()
       open()
       return
@@ -130,7 +131,7 @@ export function IssueList({
     const next = page * pageSize + i + (e.key === 'ArrowDown' ? 1 : -1)
     if (!items[next]) return
     go(Math.floor(next / pageSize))
-    select(items[next])
+    select(items[next], !compact)
     requestAnimationFrame(() =>
       ref.current?.querySelectorAll<HTMLButtonElement>('.issue')[next % pageSize]?.focus(),
     )
@@ -165,7 +166,7 @@ export function IssueList({
         <div ref={ref}>
           {rows.map((issue, index) => {
             const id = issueId(issue)
-            const current = selection === issue && (!compact || expanded === id)
+            const current = !!selection && issueId(selection) === id && (!compact || expanded)
             return (
               <Fragment key={id}>
                 <div className={'entry' + (current ? ' selected' : '')}>
@@ -174,9 +175,8 @@ export function IssueList({
                     aria-current={compact ? undefined : current}
                     aria-expanded={compact ? current : undefined}
                     onClick={(event) => {
-                      select(issue)
+                      select(issue, !compact || !current)
                       if (!compact) return
-                      setExpanded(current ? '' : id)
                       const button = event.currentTarget
                       // Expanding another row may also collapse the one above it.
                       requestAnimationFrame(() =>

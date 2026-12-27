@@ -1,4 +1,6 @@
 import type { Issue } from './types'
+import type { Note } from './model'
+import type { Thread } from './discovery'
 import { draftText, prStatus } from './recommend'
 import { generatePR, reviewDraft, type DraftBasis } from './prDraft'
 export { generatePR } from './prDraft'
@@ -6,6 +8,9 @@ export { generatePR } from './prDraft'
 export type Stage = 0 | 1 | 2 | 3 | 4
 export const stages = ['核对与沟通', '源码调查', '复现与修改', '回归验证', 'PR 与跟进']
 export type Run = { passed: boolean; output: string }
+export type EvidenceAlert = 'changed' | 'closed' | 'unavailable'
+export type StatusListener = (issue: Issue, thread?: Thread) => void
+type RunNotes = { command?: string; before?: string; after?: string }
 export type Check = {
   patch: string
   added: number
@@ -15,6 +20,7 @@ export type Check = {
   result?: Run
 }
 export type Work = {
+  evidenceAlert?: EvidenceAlert
   archived?: boolean
   via?: 'feed' | 'search' | 'scan' | 'demo'
   startedAt?: string
@@ -37,6 +43,7 @@ export type Work = {
   origin?: 'example' | 'manual' | 'docker'
   exits?: { before: number; after: number }
   runVersion?: number
+  previousRun?: RunNotes
   pr?: PRWork
 }
 export interface StageProps {
@@ -58,8 +65,57 @@ export type Context = {
 export type Source = { path: string; content: string; url: string }
 export type Example = { path: string; original: string; suggested: string; command: string }
 
-export function progress(work: Work, verified: number[]) {
-  const step1 = [0, 1, 2].every((i) => verified.includes(i))
+// The timeline is cached separately from the evidence endpoint. Never replace
+// a fresh check with a slower response for an earlier revision.
+export function evidenceChanged(issue: Issue, thread?: Thread): EvidenceAlert | undefined {
+  if (issue.demo) return
+  if (!thread || thread.repo.toLowerCase() !== issue.repo.toLowerCase() || thread.number !== issue.number)
+    return 'unavailable'
+  if (Date.parse(thread.updatedAt) < Date.parse(issue.updatedAt)) return
+  if (thread.state === 'closed') return 'closed'
+  const sameNames = (left: string[], right: string[]) =>
+    JSON.stringify([...left].sort()) === JSON.stringify([...right].sort())
+  if (
+    thread.updatedAt !== issue.updatedAt ||
+    thread.comments !== issue.comments ||
+    thread.title !== issue.title ||
+    (!issue.pending && thread.body !== issue.body) ||
+    !sameNames(thread.labels, issue.labels) ||
+    !sameNames(thread.assignees, issue.assignees)
+  ) return 'changed'
+}
+
+export function invalidateEvidence(note: Note, alert: EvidenceAlert, thread?: Thread): Note {
+  if (note.issue.demo) return note
+  const current = thread && alert !== 'unavailable'
+    ? {
+        title: thread.title, body: thread.body, updatedAt: thread.updatedAt,
+        comments: thread.comments, assignees: thread.assignees, labels: thread.labels,
+      }
+    : {}
+  const evidenceAlert = alert === 'unavailable' && note.work?.evidenceAlert === 'closed' ? 'closed' : alert
+  return {
+    ...note,
+    issue: {
+      ...note.issue, ...current, prs: null, possiblePrs: undefined, discussion: null,
+      prCheck: { timeline: 'unavailable', open: 'unavailable' },
+    },
+    verified: [],
+    work: { ...note.work, evidenceAlert },
+  }
+}
+
+export function evidenceNotice(issue: Issue, work: Work) {
+  if (issue.demo) return ''
+  if (work.evidenceAlert === 'closed') return '这条 Issue 已关闭。请先确认是否重新开放，再刷新证据。'
+  if (work.evidenceAlert === 'changed') return 'GitHub 有更新，请刷新证据并重新核对。'
+  if (work.evidenceAlert === 'unavailable') return '证据刷新失败，旧核对已失效。请重新刷新证据。'
+  if (issue.pending || !issue.prCheck) return '证据尚未核实，请先刷新证据。'
+  return ''
+}
+
+export function progress(work: Work, verified: number[], issue: Issue) {
+  const step1 = !evidenceNotice(issue, work) && [0, 1, 2].every((i) => verified.includes(i))
   const step2 = !!work.path && work.original !== undefined && !!work.summary?.trim()
   const step3 = !!work.check?.patch && !!work.before?.trim()
   const passed = !!work.check?.checks.length && work.check.checks.every((c) => c.passed)
@@ -77,6 +133,24 @@ export const resetRun: Partial<Work> = {
   outcome: undefined,
   origin: undefined,
   exits: undefined,
+  previousRun: undefined,
+}
+
+// A correction to the baseline invalidates the result, but the notes must
+// survive subsequent keystrokes, reloads and changes of workflow step.
+export function editRun(work: Work, change: RunNotes): Partial<Work> {
+  const baseline = 'command' in change || 'before' in change
+  const { command, before, after } = work
+  const replace = !!work.outcome || (baseline && !!after)
+  return {
+    ...(replace && {
+      previousRun: { command, before, after },
+      runVersion: (work.runVersion ?? 0) + 1,
+    }),
+    ...(baseline && { after: undefined }),
+    origin: 'manual', outcome: undefined, exits: undefined,
+    ...change,
+  }
 }
 
 export async function api<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
@@ -93,8 +167,9 @@ export async function api<T>(path: string, body?: object, signal?: AbortSignal):
     }),
     signal: signal ?? AbortSignal.timeout(90000),
   })
+  if (response.status === 401) throw Error('站点访问已过期，请刷新页面并重新登录后重试。')
   const data = await response.json().catch(() => {
-    throw Error('无法读取服务响应，请检查本地服务。')
+    throw Error('服务暂时无法响应，请稍后重试。')
   })
   if (!response.ok) throw Error(data.error || '请求失败，请重试。')
   return data as T
@@ -139,6 +214,19 @@ export type PRWork = {
   head?: string
   tracked?: Tracked
   memo?: string
+  memoHistory?: { number: number; memo: string }[]
+}
+
+// Store notes against their PR when switching or unlinking. An unbound
+// draft can be written before the first lookup and follows that first PR.
+export function changeTracking(pr: PRWork, next?: Tracked): PRWork {
+  const old = pr.tracked?.number
+  if (old === next?.number) return { ...pr, tracked: next }
+  const history = (pr.memoHistory ?? []).filter((item) => item.number !== old && item.number !== next?.number)
+  if (old && pr.memo) history.push({ number: old, memo: pr.memo })
+  const restored = pr.memoHistory?.find((item) => item.number === next?.number)?.memo
+  const memo = [restored, !old && pr.memo].filter(Boolean).join('\n\n')
+  return { ...pr, tracked: next, memo: memo || undefined, memoHistory: history.length ? history : undefined }
 }
 
 function codeBlock(content?: string, language = '') {
@@ -150,7 +238,8 @@ function codeBlock(content?: string, language = '') {
 }
 
 export function contributionReport(i: Issue, w: Work, verified: number[], draft?: string) {
-  const done = progress(w, verified)
+  const done = progress(w, verified, i)
+  const notice = evidenceNotice(i, w)
   const run = w.origin === 'example' ? '内置示例' : w.origin === 'docker' ? '导入的容器记录' : '手动记录'
   const result = w.outcome ? { pass: '通过', fail: '未通过', skip: '已跳过' }[w.outcome] : '未验证'
   const pr = generatePR(i, w)
@@ -162,13 +251,13 @@ export function contributionReport(i: Issue, w: Work, verified: number[], draft?
       (i.demo ? '演示数据 · ' : '') + i.repo + ' #' + i.number,
       i.url,
       stages.map((name, k) => '- [' + (done[k] ? 'x' : ' ') + '] ' + name).join('\n'),
-      !i.demo && prReminder(i),
+      notice || (!i.demo && prReminder(i)),
       '## 调查记录',
       w.summary,
       w.url || w.path,
       w.ref,
       '## 留言草稿',
-      codeBlock(draft ?? draftText(i)),
+      codeBlock(draft ?? (notice ? undefined : draftText(i))),
       '## 验证 · ' + result,
       w.origin && run,
       i.demo && codeBlock(w.command),

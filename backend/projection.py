@@ -123,6 +123,11 @@ class Tracking(Schema):
     comments: int = Field(ge=0, le=10**10)
 
 
+class ReviewMemo(Schema):
+    number: Number
+    memo: str
+
+
 class PullDraft(Schema):
     title: str | None = None
     body: str | None = None
@@ -131,15 +136,20 @@ class PullDraft(Schema):
     head: str | None = None
     tracked: Tracking | None = None
     memo: str | None = None
+    memoHistory: list[ReviewMemo] | None = None
 
     @model_validator(mode="after")
     def known_provenance(self) -> Self:
         if (self.body is None) != (self.bodyBasis is None):
             raise ValueError("unversioned draft")
+        numbers = [item.number for item in self.memoHistory or []]
+        if len(numbers) != len(set(numbers)) or (self.tracked and self.tracked.number in numbers):
+            raise ValueError("ambiguous PR memo")
         return self
 
 
 class Work(Schema):
+    evidenceAlert: Literal["changed", "closed", "unavailable"] | None = None
     archived: bool | None = None
     startedAt: Name | None = None
     via: Literal["feed", "search", "scan", "demo"] | None = None
@@ -152,6 +162,7 @@ class Work(Schema):
 class Note(Schema):
     issue: Issue
     saved: bool | None = None
+    via: Literal["feed", "search", "scan", "demo"] | None = None
     draft: str | None = None
     verified: list[Annotated[int, Field(ge=0, le=2)]] | None = Field(default=None, max_length=3)
     work: Work | None = None

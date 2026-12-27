@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useState } from 'react'
 import {
   ArrowDown,
   ArrowUpRight,
@@ -14,7 +14,7 @@ import { dateText, timeText, type EventRow, type Thread } from './discovery'
 import { problemBrief } from './brief'
 import type { Issue } from './types'
 import { origins } from './Progress'
-import { api, type Work } from './workflow'
+import { api, type StatusListener, type Work } from './workflow'
 
 const MarkdownBody = lazy(() => import('./MarkdownBody'))
 function Markup({ text, base }: { text: string; base: string }) {
@@ -91,11 +91,13 @@ export function IssueStory({
   work,
   refresh,
   refreshing,
+  onStatus,
 }: {
   issue: Issue
   work?: Work
   refresh?: () => void
   refreshing?: boolean
+  onStatus: StatusListener
 }) {
   const [thread, set] = useState<Thread>()
   const [page, changePage] = useState(1)
@@ -104,6 +106,7 @@ export function IssueStory({
   const [revision, retry] = useState(0)
   const [commentsOnly, filter] = useState(false)
   const [expanded, expand] = useState(false)
+  const report = useEffectEvent((data?: Thread) => onStatus(issue, data))
   useEffect(() => {
     if (issue.demo) return
     const controller = new AbortController()
@@ -119,10 +122,18 @@ export function IssueStory({
         if (data.repo.toLowerCase() !== issue.repo.toLowerCase() || data.number !== issue.number)
           throw Error('来源不匹配。')
         if (controller.signal.aborted) return
+        if (Date.parse(data.updatedAt) < Date.parse(issue.updatedAt)) {
+          set(undefined)
+          fail('动态早于当前证据，请稍后再刷新。')
+          return
+        }
         set(data)
+        report(data)
       })
       .catch((e) => {
-        if (!controller.signal.aborted) fail(e.message)
+        if (controller.signal.aborted) return
+        fail(e.message)
+        if (revision > 0 || page === 1) report()
       })
       .finally(() => {
         if (!controller.signal.aborted) busy(false)
@@ -149,8 +160,8 @@ export function IssueStory({
           ? '重复问题'
           : ''
   const shown = commentsOnly ? events.filter((e) => e.kind === 'commented') : events
-  const closed = thread?.state === 'closed'
-  const changed = thread && (thread.updatedAt !== issue.updatedAt || thread.comments !== issue.comments)
+  const closed = work?.evidenceAlert === 'closed' || thread?.state === 'closed'
+  const changed = work?.evidenceAlert === 'changed'
   const linked = [...(issue.prs ?? []), ...(issue.possiblePrs ?? [])]
   const via = work?.via ?? (issue.demo ? 'demo' : undefined)
   const isLong = body.length > 1250 || body.split('\n').length > 18
@@ -249,7 +260,7 @@ export function IssueStory({
         <div className="thread-header">
           <span className={closed ? 'closed' : 'open'}>
             {closed ? <CircleCheck size={15} /> : <CircleDot size={15} />}
-            {issue.demo ? '演示' : thread ? (closed ? '已关闭' : '开放中') : '快照'}
+            {issue.demo ? '演示' : closed ? '已关闭' : thread ? '开放中' : '快照'}
           </span>
           {thread?.author ? <b>@{thread.author}</b> : <b>Issue 原文</b>}
           <span>{thread ? dateText(thread.createdAt) + ' 提出' : ''}</span>

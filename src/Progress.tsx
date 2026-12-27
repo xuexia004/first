@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import { issueId, repoName, type Note } from './model'
 import type { Issue } from './types'
-import { api, progress, stages, states } from './workflow'
+import { api, evidenceNotice, progress, stages, states, type StatusListener } from './workflow'
 import { timeText, type Thread } from './discovery'
 
 export function activeTasks(notes: Record<string, Note>) {
@@ -45,13 +45,15 @@ export function OpenTasks({ tasks, open, list, current }: Props & { current: Iss
 }
 
 export const origins = { feed: '首页推荐', search: 'GitHub 搜索', scan: '仓库扫描', demo: '演示练习' }
-function TrackedRow({ note, open, archive }: { note: Note; open: () => void; archive: () => void }) {
+function TrackedRow({ note, open, archive, onStatus }: {
+  note: Note; open: () => void; archive: () => void; onStatus: StatusListener
+}) {
   const { issue, work = {} } = note
   const [latest, set] = useState<Thread>()
   const [loading, busy] = useState(false)
   const [error, failed] = useState(false)
   const pr = work.pr?.tracked
-  const steps = progress(work, note.verified ?? [])
+  const steps = progress(work, note.verified ?? [], issue)
   async function check() {
     busy(true)
     failed(false)
@@ -59,8 +61,16 @@ function TrackedRow({ note, open, archive }: { note: Note; open: () => void; arc
       const status = await api<Thread>(
         'issue-status?' + new URLSearchParams({ repo: issue.repo, number: String(issue.number) }),
       )
+      if (status.repo.toLowerCase() !== issue.repo.toLowerCase() || status.number !== issue.number)
+        throw Error('来源不匹配。')
+      if (Date.parse(status.updatedAt) < Date.parse(issue.updatedAt)) {
+        failed(true)
+        return
+      }
       set(status)
+      onStatus(issue, status)
     } catch {
+      onStatus(issue)
       failed(true)
     } finally {
       busy(false)
@@ -92,10 +102,11 @@ function TrackedRow({ note, open, archive }: { note: Note; open: () => void; arc
             <>
               {' '}
               · {latest.state === 'closed' ? '已关闭' : '开放中'} · {timeText(latest.updatedAt)} 更新
-              {latest.updatedAt !== issue.updatedAt && <strong> · 有变化，请核对</strong>}
+              {work.evidenceAlert && <strong> · 有变化，请核对</strong>}
             </>
           )}
           {error && <strong> · 状态读取失败</strong>}
+          {!latest && work.evidenceAlert && <strong> · {evidenceNotice(issue, work)}</strong>}
         </p>
       </div>
       <div className="rec-progress">
@@ -136,9 +147,11 @@ export function Progress({
   list,
   archive,
   records,
+  onStatus,
 }: Props & {
   archive: (i: Issue) => void
   records: () => void
+  onStatus: StatusListener
 }) {
   return (
     <main className="wrap task-center">
@@ -157,6 +170,7 @@ export function Progress({
             <TrackedRow
               key={issueId(n.issue)}
               note={n}
+              onStatus={onStatus}
               archive={() => archive(n.issue)}
               open={() => open(n.issue)}
             />

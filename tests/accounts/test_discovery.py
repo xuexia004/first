@@ -53,7 +53,9 @@ class PublicDiscovery(unittest.TestCase):
             for required in ('is:issue', 'is:open', 'is:public', 'no:assignee', 'label:"good first issue"'):
                 self.assertIn(required, text)
             lang = text.split("language:")[1].split(" ")[0]
-            return search(*(issue(f"{lang}/project{i}", body="x" * 4000) for i in range(30)))
+            # A language such as C++ is not a valid GitHub owner name.
+            owner = lang.replace("+", "plus").replace("#", "sharp")
+            return search(*(issue(f"{owner}/project{i}", body="x" * 4000) for i in range(30)))
 
         self.get.side_effect = stream
         with patch("backend.discovery.time.monotonic", return_value=40):

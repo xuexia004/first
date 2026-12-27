@@ -69,6 +69,16 @@ function GuestSignIn({ identity, showAccount }: { identity: Identity; showAccoun
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   if (showcase) return <p>独立演示 · 仅本机保存</p>
+  if (identity.unavailable) {
+    return (
+      <div className="space-signin">
+        <p role="status">{identity.accessExpired ? '站点访问已过期' : '暂时无法连接登录服务'}</p>
+        <button className="btn" onClick={() => location.reload()}>
+          <RefreshCw /> 重新连接
+        </button>
+      </div>
+    )
+  }
   async function setup() {
     setBusy(true)
     try {
@@ -91,7 +101,7 @@ function GuestSignIn({ identity, showAccount }: { identity: Identity; showAccoun
         }
       >
         <Github />
-        {busy ? '正在连接 GitHub…' : create ? '创建 GitHub App' : 'GitHub 登录'}
+        {busy ? '正在连接 GitHub…' : create ? '创建 GitHub App' : identity.configured ? 'GitHub 登录' : '查看存储设置'}
         <ArrowUpRight size={15} />
       </button>
       {error && (
@@ -115,13 +125,29 @@ function LocalSettings({ identity }: Pick<Props, 'identity'>) {
         </div>
       </div>
       {!showcase &&
-        (identity.configured || identity.setup ? (
+        (identity.unavailable ? (
+          <div className="space-info">
+            <CloudAlert size={21} />
+            <div>
+              <h3>{identity.accessExpired ? '需要重新登录站点' : '暂时无法确认登录状态'}</h3>
+              <p>
+                {identity.accessExpired ? '请在站点入口重新登录，再点击「重新连接」。' : '网络恢复后会自动重试。'}
+                当前修改保存在游客空间，不会上传到你的账号。
+              </p>
+            </div>
+          </div>
+        ) : identity.configured || identity.setup ? (
           <div className="space-info">
             <Github size={21} />
             <div>
               <h3>使用 GitHub 账号</h3>
               <p>登录后，可在其他设备继续编辑草稿、核对进度和跟进 PR。源码、补丁与运行日志保留在本机。</p>
             </div>
+          </div>
+        ) : !['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname) ? (
+          <div className="space-setup">
+            <h3>此站点尚未启用 GitHub 登录</h3>
+            <p>可以直接搜索和调查公开 Issue。换设备、清除浏览器数据或更换站点前，请先在工作区导出记录。</p>
           </div>
         ) : (
           <div className="space-setup">

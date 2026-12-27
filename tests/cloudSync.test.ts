@@ -48,6 +48,24 @@ test('PR bodies without a public draft basis stay local after a remote update', 
   assert.deepEqual(projectNote(merged), note)
 })
 
+test('status warnings and numbered PR memos sync, while test recovery stays on this device', () => {
+  const local: Note = {
+    ...note,
+    work: {
+      evidenceAlert: 'closed',
+      previousRun: { command: 'private-command', before: 'private-before', after: 'private-after' },
+      pr: { memoHistory: [{ number: 72, memo: 'Review formatting' }] },
+    },
+  }
+  const shared = projectNote(local)!
+  assert.equal(shared.work?.evidenceAlert, 'closed')
+  assert.deepEqual(shared.work?.pr?.memoHistory, local.work?.pr?.memoHistory)
+  assert.doesNotMatch(JSON.stringify(shared), /private/)
+  const fresh = mergeNote(local, note)!
+  assert.equal(fresh.work?.evidenceAlert, undefined)
+  assert.deepEqual(fresh.work?.previousRun, local.work?.previousRun)
+})
+
 test('version guards ignore delayed responses and handle jsonb key ordering', () => {
   const reordered = { work: { summary: 'plan', step: 1 as const }, draft: 'first', saved: true, verified: [0, 2], issue }
   assert.equal(decideSync(note, true, base, record(2, reordered)), 'ack')

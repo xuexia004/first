@@ -22,7 +22,7 @@ import {
 } from 'lucide-react'
 import type { Issue } from './types'
 import { Select } from './SelectMenu'
-import { issueId, repoName, score, useLocal, type Note } from './model'
+import { issueId, localKey, repoName, score, useLocal, type Note } from './model'
 import { api, stages } from './workflow'
 import { scoreParts } from './recommend'
 import type { SearchResult } from './search'
@@ -35,7 +35,7 @@ type Props = {
   conversation?: ReturnType<AccountData['conversation']>
   focus: Focus
   close: () => void
-  open: (i: Issue, change?: Partial<Note>) => void
+  open: (i: Issue, change?: Partial<Note>, via?: Note['via']) => Promise<boolean>
   showResults: (r: SearchResult) => void
   onSearch: () => void
   preferences: () => void
@@ -100,7 +100,21 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
   const turns = conversation?.turns ?? local
   const setTurns = conversation?.setTurns ?? setLocal
   const [current, setCurrent] = useState<{ data: Findings; base: string }>()
-  const [message, setMessage] = useState('')
+  // Scope unsent text to this tab, account and task. Never include it in the
+  // conversation store or send it when the user clicks a different shortcut.
+  const draftKey = localKey('pi-input:' + context)
+  const [message, displayMessage] = useState(() => {
+    try { return sessionStorage.getItem(draftKey) ?? '' } catch { return '' }
+  })
+  function setMessage(value: string) {
+    displayMessage(value)
+    try {
+      if (value) sessionStorage.setItem(draftKey, value)
+      else sessionStorage.removeItem(draftKey)
+    } catch { /* Keep the current input usable when storage is blocked. */ }
+  }
+  const [applying, setApplying] = useState(false)
+  const [applyError, setApplyError] = useState(false)
   const [busy, setBusy] = useState('')
   const [trace, setTrace] = useState<Trace[]>([])
   const [model, setModel] = useState('')
@@ -175,8 +189,9 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
   }
   async function send(q: string, quick = false) {
     const text = q.trim()
-    if (!text || busy) return
-    setMessage('')
+    if (!text || busy || applying) return
+    if (!quick) setMessage('')
+    setApplyError(false)
     setCurrent(undefined)
     setConfirm(false)
     setShowInfo(false)
@@ -277,21 +292,38 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
   const { preview, ranked, next, search, source } = current?.data ?? {}
   const target = current?.data.issue
   const stale = !!current && (!!preview || next !== undefined) && current.base !== fingerprint(focus)
+  const nextPR = preview?.change.work?.pr
+  const previousPR = note?.work?.pr
   const overwrite =
     preview &&
-    ((preview.change.draft !== undefined && note?.draft !== undefined) ||
+    (preview.confirmMessage ||
+      (preview.change.draft !== undefined && note?.draft !== undefined) ||
       (preview.change.work?.edited !== undefined &&
         note?.work?.edited !== undefined &&
         preview.change.work?.edited !== note.work.edited) ||
-      (preview.change.work?.pr &&
-        (note?.work?.pr?.title !== undefined || note?.work?.pr?.body !== undefined)))
-  function apply() {
-    if (!target || !preview || stale) return
+      (nextPR && previousPR && (
+        (previousPR.title !== undefined && previousPR.title !== nextPR.title) ||
+        (previousPR.body !== undefined && previousPR.body !== nextPR.body)
+      )))
+  async function apply() {
+    if (!target || !preview || stale || applying) return
     if (overwrite && !confirm) {
       setConfirm(true)
       return
     }
-    open(target, preview.change)
+    setApplyError(false)
+    setApplying(true)
+    try {
+      if (!(await open(target, preview.change))) {
+        setApplyError(true)
+        return
+      }
+    } catch {
+      setApplyError(true)
+      return
+    } finally {
+      setApplying(false)
+    }
     setCurrent(undefined)
     setConfirm(false)
     setTurns((prev) =>
@@ -305,7 +337,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
   const actions = (small: boolean) => (
     <div className={small ? 'pi-quick' : 'pi-choices'}>
       {choices.map(([name, Icon]) => (
-        <button disabled={!!busy} key={name} onClick={() => send(name, true)}>
+        <button disabled={!!busy || applying} key={name} onClick={() => send(name, true)}>
           <Icon size={16} />
           {name}
           {!small && <ArrowRight size={15} />}
@@ -323,7 +355,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
         {conversation && <small className="pi-shared">云端对话</small>}
         <button
           className="icon"
-          disabled={!!busy}
+          disabled={!!busy || applying}
           title="清空当前对话"
           aria-label="清空当前对话"
           onClick={() => {
@@ -378,7 +410,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
               {t.error && (
                 <button
                   className="text-btn"
-                  disabled={!!busy}
+                  disabled={!!busy || applying}
                   onClick={() => send(t.q, t.mode === '快捷任务')}
                 >
                   重试
@@ -396,7 +428,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
           </div>
         )}
         {ranked?.map((i) => (
-          <button className="pi-issue" key={issueId(i)} onClick={() => open(i)}>
+          <button className="pi-issue" key={issueId(i)} onClick={() => open(i, undefined, search ? 'search' : undefined)}>
             <span>
               {repoName(i)} #{i.number}
               <strong>{score(i, skills, focus.profile)} 分</strong>
@@ -441,14 +473,15 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
           <div className="pi-apply">
             {confirm && (
               <p>
-                此操作将替换已有内容。
+                {preview.confirmMessage ?? '此操作将替换已有内容。'}
                 <button className="text-btn" onClick={() => setConfirm(false)}>
                   取消
                 </button>
               </p>
             )}
-            <button className="btn primary" onClick={apply}>
-              {confirm ? '确认替换' : preview.label}
+            {applyError && <p role="alert">未能确认写入，请核对工作区后重试。</p>}
+            <button className="btn primary" onClick={apply} disabled={applying}>
+              {applying ? '正在应用…' : confirm ? '确认替换' : preview.label}
               <ArrowRight size={15} />
             </button>
           </div>
@@ -500,7 +533,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
             {model ? (
               <Select
                 label="助手模式"
-                disabled={!!busy}
+                disabled={!!busy || applying}
                 value={useModel ? 'model' : 'guided'}
                 onChange={(mode) => {
                   setUseModel(mode === 'model')
@@ -523,7 +556,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
                 <Square size={13} fill="currentColor" />
               </button>
             ) : (
-              <button className="pi-send" disabled={!message.trim()} aria-label="发送">
+              <button className="pi-send" disabled={!message.trim() || applying} aria-label="发送">
                 <ArrowUp size={18} />
               </button>
             )}

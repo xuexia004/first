@@ -32,6 +32,7 @@ import {
   defaultFilters,
   filterIssues,
   issueId,
+  localKey,
   score,
   setLocalAccount,
   statuses,
@@ -46,14 +47,14 @@ import type { Issue } from './types'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/newsreader'
 import { GitHubSearch } from './GitHubSearch'
-import { api } from './workflow'
+import { api, evidenceChanged, invalidateEvidence, type StatusListener } from './workflow'
 import type { SearchResult } from './search'
 import './style.css'
 import './agent.css'
 import './account.css'
 import { PersonalSpace, syncLabel, type PersonalSection } from './Account'
 import { OpenTasks, Progress, activeTasks } from './Progress'
-import { batchOrder, freshBatch, useDiscovery, timeText, type Source } from './discovery'
+import { useResolvedLanguages, batchOrder, freshBatch, useDiscovery, timeText, type Source } from './discovery'
 import './desktop.css'
 import './site.css'
 import './contrast.css'
@@ -75,14 +76,85 @@ const views = [
 ] as const
 const icons = { investigate: CheckCircle2, discuss: MessagesSquare, active: GitPullRequest }
 
+type ListState = {
+  view: View
+  source: Source
+  scanId?: string
+  tab: Status
+  feedTab: 'all' | 'new' | 'help'
+  batch: ReturnType<typeof freshBatch>
+  sort: string
+  query: string
+  repo: string
+  filters: typeof defaultFilters
+  page: number
+  selected: string
+  expanded: boolean
+  order: string[]
+  y: number
+}
+
+// A history entry carries only a lookup key. Keep the last few result sets per
+// account in this tab; storage quotas must not prevent in-page navigation.
+function recentScans() {
+  const key = localKey('recent-scans')
+  let entries: { id: string; scan: Scan }[] = []
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) ?? '[]')
+    if (Array.isArray(saved)) entries = saved.filter((row) => Array.isArray(row?.scan?.issues)).slice(0, 4)
+  } catch {
+    // Fall back to memory if this tab cannot use sessionStorage.
+  }
+  return {
+    get: (id?: string) => id ? entries.find((row) => row.id === id)?.scan : undefined,
+    remember(scan: Scan) {
+      const existing = entries.find((row) => row.scan === scan)
+      if (existing) return existing.id
+      const id = crypto.randomUUID()
+      entries = [{ id, scan }, ...entries.slice(0, 3)]
+      try {
+        // Leave space for unsent Pi messages when a result includes long issue bodies.
+        const keep = entries.slice()
+        while (keep.length && JSON.stringify(keep).length > 1_000_000) keep.pop()
+        sessionStorage.setItem(key, JSON.stringify(keep))
+      } catch {
+        // The in-memory entries still work until the page is reloaded.
+      }
+      return id
+    },
+  }
+}
+
+function listView(): View {
+  return views.find(([name]) => location.hash === '#' + name)?.[0] ?? 'discover'
+}
+
+function savedList(owner: string): ListState | undefined {
+  const state = history.state
+  return state?.owner === owner && state.list?.view === listView() ? state.list : undefined
+}
+
+function publicIssueUrl(hash: string) {
+  try {
+    const id = decodeURIComponent(hash.slice('#review/'.length))
+    const match = /^([\w-]{1,39}\/(?!\.{1,2}#)[\w.-]{1,100})#([1-9]\d{0,9})$/.exec(id)
+    if (match) return 'https://github.com/' + match[1] + '/issues/' + match[2]
+  } catch {
+    // A copied fragment can contain incomplete percent escapes.
+  }
+}
+
 function App({ initial, account }: { account: Identity; initial: Awaited<ReturnType<typeof initialNotes>> }) {
-  const [last, setLast, scanError] = useLocal<Scan | null>('last', null)
-  const [source, setSource] = useLocal<Source>(
-    'source',
-    showcase || new URLSearchParams(location.search).has('demo') ? 'demo' : 'home',
-  )
-  const mode: Source = showcase ? 'demo' : source === 'scan' && !last ? 'home' : source
-  const [batch, setBatch] = useState(() => freshBatch())
+  const owner = account.session?.user.id ?? 'guest'
+  const [start] = useState(() => savedList(owner))
+  const [recent] = useState(recentScans)
+  const [storedScan, setLast, scanError] = useLocal<Scan | null>('last', null)
+  const [restoredScan, setRestoredScan] = useState(() => recent.get(start?.scanId))
+  const last = restoredScan ?? storedScan
+  const [source, setSource] = useLocal<Source>('source', 'home')
+  const demoLink = showcase || new URLSearchParams(location.search).get('demo') === '1'
+  const mode: Source = demoLink ? 'demo' : source === 'scan' && !last ? 'home' : source
+  const [batch, setBatch] = useState(() => start?.batch ?? freshBatch())
   const [section, setSection] = useState<PersonalSection | undefined>(() =>
     location.hash.startsWith('#space/')
       ? location.hash.endsWith('account')
@@ -92,19 +164,23 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           : 'profile'
       : undefined,
   )
-  const [feedTab, changeFeedTab] = useState<'all' | 'new' | 'help'>('all')
-  const [view, setView] = useState<View>('discover')
+  const [feedTab, changeFeedTab] = useState<ListState['feedTab']>(start?.feedTab ?? 'all')
+  const [view, setView] = useState<View>(listView)
   const [tab, setTab] = useState<Status>(() => {
+    if (start) return start.tab
     if (mode === 'scan' && last)
       return statusKeys.find((s) => last.issues.some((i) => category(i) === s)) ?? 'investigate'
     return 'investigate'
   })
-  const [query, setQuery] = useState('')
-  const [repo, setRepo] = useState('')
-  const [filters, setFilters] = useState(defaultFilters)
-  const [sort, setSort] = useState(mode === 'home' ? 'mixed' : 'rank')
-  const [currentPage, setPage] = useState(0)
-  const [selected, setSelected] = useState('')
+  const [query, setQuery] = useState(start?.query ?? '')
+  const [repo, setRepo] = useState(start?.repo ?? '')
+  const [filters, setFilters] = useState(start?.filters ?? defaultFilters)
+  const [sort, setSort] = useState(start?.sort ?? (mode === 'home' ? 'mixed' : 'rank'))
+  const [currentPage, setPage] = useState(start?.page ?? 0)
+  const [selected, setSelected] = useState(start?.selected ?? '')
+  const [expanded, setExpanded] = useState(start?.expanded ?? false)
+  const [order, setOrder] = useState<string[]>(start?.order ?? [])
+  const restoreY = useRef(start?.y)
   const [modal, setModal] = useState<'search' | 'scan' | 'filters' | 'tour' | null>(null)
   const [agentOpen, setAgentOpen] = useState(false)
   const [opening, setOpening] = useState('')
@@ -129,33 +205,28 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
         .map((n) => n.issue.repo.toLowerCase()),
     ),
   }
-  const homeState = useRef<{
-    sort: string
-    tab: Status
-    query: string
-    repo: string
-    selected: string
-    page: number
-    filters: typeof defaultFilters
-    y: number
-  } | null>(null)
+  const homeState = useRef<ListState | null>(null)
   const routeIssue = useCallback(() => {
     if (!location.hash.startsWith('#review/')) return null
     const candidates = [...demoIssues, ...Object.values(notes).map((n) => n.issue), ...(last?.issues ?? [])]
     return candidates.find((i) => '#review/' + encodeURIComponent(issueId(i)) === location.hash) ?? null
   }, [last, notes])
   const [selectedReview, setReview] = useState(routeIssue)
+  const [reviewLink, setReviewLink] = useState(() => location.hash.startsWith('#review/') ? location.hash : '')
   const review = selectedReview && (notes[issueId(selectedReview)]?.issue ?? selectedReview)
+  const unresolved = !review && !!reviewLink
+  const external = unresolved && publicIssueUrl(reviewLink)
   const timer = useRef<number | undefined>(undefined)
   const discover = view === 'discover'
   const scan = mode === 'scan' ? last : null
   const home = mode === 'home' && discover
   const allIssues = home ? (discovery.feed?.issues ?? []) : (scan?.issues ?? demoIssues)
-  const collection = discover
+  const sourceIssues = discover
     ? allIssues
     : Object.values(notes)
         .filter((n) => (view === 'saved' ? n.saved : n.draft !== undefined))
         .map((n) => n.issue)
+  const collection = useResolvedLanguages(sourceIssues)
   const repos = Array.from(new Map(collection.map((i) => [i.repo, i])).values())
   const matches = filterIssues(collection, query, repo, filters)
   const feedTabs = [
@@ -178,12 +249,20 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
               ? b.comments - a.comments
               : rank(b) - rank(a),
         )
-  const page = Math.max(0, Math.min(currentPage, Math.ceil(ranked.length / pageSize) - 1))
-  const issue =
-    ranked.slice(page * pageSize, (page + 1) * pageSize).find((i) => issueId(i) === selected) ||
-    ranked[page * pageSize]
-  const focus = review ?? (view === 'records' || view === 'progress' ? undefined : issue)
-  const nav = section ? 'space' : review ? 'progress' : view
+  // Bookmarking and late language metadata change scores. Keep the current batch
+  // in place until the next search, filter, sort or refresh, showing the new scores.
+  if (order.length) {
+    const positions = new Map(order.map((id, index) => [id, index]))
+    const position = (i: Issue) => positions.get(issueId(i)) ?? order.length
+    ranked.sort((a, b) => position(a) - position(b))
+  }
+  const selectedIndex = ranked.findIndex((i) => issueId(i) === selected)
+  const page = selectedIndex >= 0
+    ? Math.floor(selectedIndex / pageSize)
+    : Math.max(0, Math.min(currentPage, Math.ceil(ranked.length / pageSize) - 1))
+  const issue = ranked[selectedIndex] ?? ranked[page * pageSize]
+  const focus = review ?? (unresolved || view === 'records' || view === 'progress' ? undefined : issue)
+  const nav = section ? 'space' : review || unresolved ? 'progress' : view
   const activeFilters = Object.values(filters).filter(Boolean).length
 
   useEffect(() => {
@@ -192,13 +271,43 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
         ? '个人空间'
         : review
           ? review.title
-          : view === 'discover'
-            ? '发现适合你的 GitHub Issue'
-            : views.find(([key]) => view === key)?.[2]) + ' · ContribLens'
-  }, [view, review, section])
+          : unresolved
+            ? '查找贡献任务'
+            : view === 'discover'
+              ? '发现适合你的 GitHub Issue'
+              : views.find(([key]) => view === key)?.[2]) + ' · ContribLens'
+  }, [view, review, section, unresolved])
+  function restoreList(list: ListState) {
+    setView(list.view)
+    const snapshot = recent.get(list.scanId)
+    if (list.scanId && !snapshot) {
+      setSource('home')
+      reset()
+      toast('该次搜索或扫描记录已过期，请重新查询。')
+      window.scrollTo(0, 0)
+      return
+    }
+    setRestoredScan(snapshot)
+    setSource(list.source)
+    setTab(list.tab)
+    changeFeedTab(list.feedTab)
+    setBatch(list.batch)
+    setSelected(list.selected)
+    setExpanded(list.expanded)
+    setOrder(list.order)
+    setFilters(list.filters)
+    setRepo(list.repo)
+    setQuery(list.query)
+    setSort(list.sort)
+    setPage(list.page)
+    restoreY.current = list.y
+  }
   useEffect(() => {
     function syncRoute() {
       pending.current?.abort()
+      setModal(null)
+      setAgentOpen(false)
+      restoreY.current = undefined
       if (location.hash.startsWith('#space/')) {
         setSection(
           location.hash.endsWith('account')
@@ -207,39 +316,39 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
               ? 'preferences'
               : 'profile',
         )
+        window.scrollTo(0, 0)
         return
       }
       setSection(undefined)
       const target = routeIssue()
       setReview(target)
-      setModal(null)
-      if (target) {
+      const link = location.hash.startsWith('#review/') ? location.hash : ''
+      setReviewLink(link)
+      const list = savedList(owner)
+      if (link) {
         window.scrollTo(0, 0)
+      } else if (list) {
+        restoreList(list)
       } else {
-        if (location.hash) history.replaceState(null, '', location.href.split('#')[0])
-        const list = history.state?.list
-        if (!list) {
-          setView('discover')
-          return
-        }
-        setView(list.view)
-        setTab(list.tab)
-        setSelected(list.selected)
-        setFilters(list.filters)
-        setRepo(list.repo)
-        setQuery(list.query)
-        setSort(list.sort)
-        setPage(list.page)
-        requestAnimationFrame(() => window.scrollTo(0, list.y))
+        setView(listView())
+        reset()
+        window.scrollTo(0, 0)
       }
     }
+    history.scrollRestoration = 'manual'
     window.addEventListener('popstate', syncRoute)
     return () => window.removeEventListener('popstate', syncRoute)
-  }, [routeIssue])
+  }, [routeIssue, owner])
   useEffect(() => {
-    if (!section && !review && location.hash && !location.hash.startsWith('#review/'))
-      history.replaceState(null, '', location.href.split('#')[0])
-  }, [review, section])
+    if (section || review || unresolved || (home && !discovery.feed && discovery.loading)) return
+    const y = restoreY.current
+    if (y === undefined) return
+    const frame = requestAnimationFrame(() => {
+      window.scrollTo(0, y)
+      restoreY.current = undefined
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [view, section, review, unresolved, home, discovery.feed, discovery.loading, page, selected])
   // A new device may receive the saved task after the initial session check.
   useEffect(() => {
     if (!review && !section && location.hash.startsWith('#review/')) {
@@ -252,10 +361,12 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     setNotice(message)
     timer.current = window.setTimeout(() => setNotice(''), 2400)
   }
-  function go(n = 0) {
+  function go(n?: number) {
     pending.current?.abort()
     setSelected('')
-    setPage(n)
+    setExpanded(false)
+    if (n === undefined) setOrder([])
+    setPage(n ?? 0)
   }
   function reset() {
     setFilters(defaultFilters)
@@ -263,11 +374,30 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     setRepo('')
     go()
   }
-  function rememberList() {
-    const list = { view, tab, selected, filters, repo, query, sort, page, y: window.scrollY }
-    if (discover && !review && !section) homeState.current = list
-    if (!review && !section) history.replaceState({ list }, '', location.href.split('#')[0])
+  function rememberList(id = selected, results = scan) {
+    if (review || section || unresolved || location.hash.startsWith('#review/') || location.hash.startsWith('#space/')) return
+    // Evidence can move a pending issue to a different category while opening it.
+    const target = discover && results?.issues.find((i) => issueId(i) === id)
+    const list: ListState = {
+      view, source, tab: target ? category(target) : tab, feedTab, batch, selected: id, expanded, order, filters, repo, query, sort,
+      scanId: discover && results ? recent.remember(results) : undefined,
+      page: home && !discovery.feed ? currentPage : page, y: restoreY.current ?? window.scrollY,
+    }
+    if (discover) homeState.current = list
+    history.replaceState({ owner, list }, '')
   }
+  // Persist list state in the history entry, never in shareable URLs or other users' local storage.
+  useEffect(() => {
+    if (review || section || unresolved) return
+    const save = () => rememberList()
+    if (discover && scan && !history.state?.list?.scanId) save()
+    const timeout = window.setTimeout(save, 160)
+    window.addEventListener('pagehide', save)
+    return () => {
+      window.clearTimeout(timeout)
+      window.removeEventListener('pagehide', save)
+    }
+  }, [view, section, review, unresolved, source, scan, tab, feedTab, batch, selected, expanded, order, filters, repo, query, sort, page])
   function personal(target: PersonalSection = 'profile') {
     pending.current?.abort()
     rememberList()
@@ -283,22 +413,20 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   }
   function navigate(v: View, clear = false) {
     pending.current?.abort()
-    if (!review && !section) rememberList()
-    if (review || section) history.replaceState(null, '', location.href.split('#')[0])
+    rememberList()
+    const url = new URL(location.href)
+    url.hash = v === 'discover' ? '' : v
+    if (clear) url.searchParams.delete('demo')
+    if (url.href !== location.href || clear) history.pushState(null, '', url)
     setReview(null)
+    setReviewLink('')
     setSection(undefined)
     setView(v)
     const before = homeState.current
-    if (!clear && v === 'discover' && before && (!discover || review || section)) {
-      setSort(before.sort)
-      setTab(before.tab)
-      setQuery(before.query)
-      setRepo(before.repo)
-      setSelected(before.selected)
-      setPage(before.page)
-      setFilters(before.filters)
-      requestAnimationFrame(() => window.scrollTo(0, before.y))
+    if (!clear && v === 'discover' && before && (!discover || review || section || unresolved)) {
+      restoreList(before)
     } else {
+      restoreY.current = undefined
       reset()
       window.scrollTo(0, 0)
     }
@@ -317,10 +445,33 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     setSort('mixed')
     go()
   }
-  function showReview(target = issue, change?: Partial<Note>, reload = false, preview = false) {
-    if (!target) return
+  function originFor(i: Issue): Note['via'] {
+    if (i.demo) return 'demo'
+    const previous = notes[issueId(i)]
+    if (previous) return previous.via ?? previous.work?.via
+    if (!discover) return undefined
+    return scan?.query ? 'search' : scan ? 'scan' : 'feed'
+  }
+
+  const onStatus: StatusListener = (i, thread) => {
+    const key = issueId(i)
+    setNotes((prev) => {
+      const note = prev[key]
+      if (!note?.work) return prev
+      const alert = evidenceChanged(note.issue, thread)
+      if (!alert) return prev
+      const invalid = invalidateEvidence(note, alert, thread)
+      if (invalid.work?.evidenceAlert === note.work.evidenceAlert && !note.verified?.length &&
+          sameIssue(invalid.issue, note.issue)) return prev
+      return { ...prev, [key]: invalid }
+    })
+  }
+
+  async function showReview(target = issue, change?: Partial<Note>, reload = false, via?: Note['via']): Promise<boolean> {
+    if (!target) return false
     pending.current?.abort()
     const known = notes[issueId(target)]
+    const origin = known?.via ?? known?.work?.via ?? via ?? originFor(target)
     if (
       !reload &&
       target.pending &&
@@ -329,43 +480,47 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
       known.issue.updatedAt === target.updatedAt
     )
       target = known.issue
-    if (!preview && (target.pending || (!target.demo && (reload || !target.prCheck)))) {
+    let checked = false
+    if (target.pending || (!target.demo && (reload || !target.prCheck))) {
       const controller = new AbortController()
       pending.current = controller
       setOpening(issueId(target))
-      api<Issue>(
-        'evidence?' + new URLSearchParams({ repo: target.repo, number: String(target.number) }),
-        undefined,
-        AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
-      )
-        .then((i) => {
-          if (controller.signal.aborted) return
-          if (i.pending || !i.prCheck || issueId(i) !== issueId(target))
-            throw Error('核实结果不完整，请刷新后重试。')
-          if (reload) {
-            const changed = !sameIssue(target, i)
-            toast(changed ? '证据有更新，请重新核对。' : '已重新查询，证据没有变化。')
-          }
-          showReview(i, change)
-        })
-        .catch((err) => {
-          if (controller.signal.aborted) return
-          if (!reload && target.pending && !change) {
-            showReview(target, undefined, false, true)
-            toast('核实暂不可用，已打开原文。提交前请刷新证据。')
-          } else toast(err instanceof Error ? err.message : '核实失败，请重试。')
-        })
-        .finally(() => {
-          if (pending.current === controller) setOpening('')
-        })
-      return
+      try {
+        const i = await api<Issue>(
+          'evidence?' + new URLSearchParams({ repo: target.repo, number: String(target.number) }),
+          undefined,
+          AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
+        )
+        if (controller.signal.aborted) return false
+        if (i.pending || !i.prCheck || issueId(i) !== issueId(target))
+          throw Error('核实结果不完整，请刷新后重试。')
+        if (reload) {
+          const changed = known?.work?.evidenceAlert || !sameIssue(target, i)
+          toast(changed ? '证据有更新，请重新核对。' : '已重新查询，证据没有变化。')
+        }
+        target = i
+        checked = true
+      } catch (err) {
+        if (controller.signal.aborted) return false
+        if (known?.work) onStatus(target)
+        if (!reload && target.pending && !change) {
+          toast('核实暂不可用，已打开原文。提交前请刷新证据。')
+        } else {
+          toast(err instanceof Error ? err.message : '核实失败，请重试。')
+          return false
+        }
+      } finally {
+        if (pending.current === controller) setOpening('')
+      }
     }
     const old = notes[issueId(target)]
-    if (!target.demo && last?.issues.some((i) => issueId(i) === issueId(target)))
-      setLast(
-        (r) => r && { ...r, issues: r.issues.map((i) => (issueId(i) === issueId(target) ? target : i)) },
-      )
-    const changed = old && !sameIssue(old.issue, target)
+    let results = scan
+    if (!target.demo && scan?.issues.some((i) => issueId(i) === issueId(target))) {
+      results = { ...scan, issues: scan.issues.map((i) => (issueId(i) === issueId(target) ? target : i)) }
+      setRestoredScan(undefined)
+      setLast(results)
+    }
+    const changed = old && (!sameIssue(old.issue, target) || (checked && old.work?.evidenceAlert))
     update(target, {
       ...(changed ? { verified: [] } : {}),
       ...change,
@@ -373,7 +528,8 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
         step: view === 'drafts' && !review ? 0 : (old?.work?.step ?? 0),
         archived: false,
         startedAt: old?.work?.startedAt ?? old?.work?.touched ?? new Date().toISOString(),
-        via: old?.work?.via ?? (target.demo ? 'demo' : scan?.query ? 'search' : scan ? 'scan' : 'feed'),
+        via: origin,
+        ...(checked ? { evidenceAlert: undefined } : {}),
         ...change?.work,
         touched: new Date().toISOString(),
       },
@@ -381,32 +537,21 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     if (review && issueId(review) === issueId(target)) {
       setReview(target)
       window.scrollTo(0, 0)
-      return
+      return true
     }
     if (!review) {
       setSelected(issueId(target))
-      if (discover)
-        homeState.current = {
-          sort,
-          tab,
-          query,
-          repo,
-          filters,
-          page,
-          selected: issueId(target),
-          y: window.scrollY,
-        }
-      history.replaceState(
-        {
-          list: { view, tab, selected: issueId(target), filters, repo, query, sort, page, y: window.scrollY },
-        },
-        '',
-        location.href.split('#')[0],
-      )
+      rememberList(issueId(target), results)
     }
-    history.pushState({ fromList: true }, '', '#review/' + encodeURIComponent(issueId(target)))
+    // Browser Back walks task switches. The workspace's list button skips all of them.
+    const fromList = history.state?.fromList
+    const depth = !review ? 1 : Number.isSafeInteger(fromList) && fromList > 0 ? fromList + 1 : 0
+    const link = '#review/' + encodeURIComponent(issueId(target))
+    history.pushState({ fromList: depth }, '', link)
+    setReviewLink(link)
     setReview(target)
     window.scrollTo(0, 0)
+    return true
   }
   function update(i: Issue, patch: Partial<Note>) {
     setNotes((prev) => {
@@ -427,11 +572,13 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   }
   function save(i: Issue) {
     const saved = !notes[issueId(i)]?.saved
-    update(i, { saved })
+    if (!order.length) setOrder(ranked.map(issueId))
+    update(i, { saved, via: originFor(i) })
     toast(saved ? '已加入我的收藏' : '已取消收藏')
   }
   function showScan(result: Scan | null) {
     if (result) {
+      setRestoredScan(undefined)
       setLast(result)
       // Retain edits and bookmarks, but invalidate a check if the underlying issue changed.
       setNotes((prev) => {
@@ -626,6 +773,24 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           syncNow={sync.syncNow}
           back={() => (history.state?.fromApp ? history.back() : navigate('discover'))}
         />
+      ) : unresolved ? (
+        <main className="wrap">
+          <div className="card empty" role="status">
+            <ListTodo size={30} />
+            <h1>{status === 'syncing' ? '正在同步贡献任务' : '此设备上没有这条贡献记录'}</h1>
+            <p>
+              {account.session
+                ? '请确认使用的是创建任务时的账号。游客记录保存在原浏览器。'
+                : '游客记录保存在原浏览器。已同步的任务请使用创建时的账号登录。'}
+            </p>
+            {external && <p><a href={external} target="_blank" rel="noreferrer">查看 GitHub 原文 ↗</a></p>}
+            {account.session ? (
+              <button className="btn" disabled={status === 'syncing'} onClick={sync.syncNow}>重新同步</button>
+            ) : (
+              <button className="btn" onClick={() => personal('account')}>账户与同步</button>
+            )}
+          </div>
+        </main>
       ) : review ? (
         <Suspense
           fallback={
@@ -643,12 +808,17 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             />
           </div>
           <Workspace
+            onStatus={onStatus}
             key={issueId(review)}
             stale={sync.stale === issueId(review) || conflict?.id === issueId(review)}
             refresh={() => showReview(review, undefined, true)}
             refreshing={opening === issueId(review)}
             issue={review}
-            back={() => (history.state?.fromList ? history.back() : navigate('discover'))}
+            back={() => {
+              const depth = history.state?.fromList
+              if (depth > 0 && depth < history.length) history.go(-depth)
+              else navigate('discover')
+            }}
             note={notes[issueId(review)]}
             update={(patch) => update(review, patch)}
             toggle={() => save(review)}
@@ -657,6 +827,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
         </Suspense>
       ) : view === 'progress' ? (
         <Progress
+          onStatus={onStatus}
           tasks={tasks}
           open={(i) => showReview(i)}
           list={() => navigate('discover')}
@@ -879,9 +1050,12 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                 selection={issue}
                 page={page}
                 go={go}
-                select={(i) => {
+                expanded={expanded && selectedIndex >= 0}
+                select={(i, expand) => {
                   pending.current?.abort()
+                  setExpanded(expand)
                   setSelected(issueId(i))
+                  if (!order.length) setOrder(ranked.map(issueId))
                 }}
                 save={save}
                 repo={repo}
@@ -952,9 +1126,14 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
               workspace: !!review,
             }}
             close={() => setAgentOpen(false)}
-            open={(target, change) => {
+            open={async (target, change, via) => {
+              if (!(await showReview(target, change, false, via))) return false
+              if (change && !(await sync.committed(issueId(target)))) {
+                toast('本地写入未完成，请检查存储空间或解决版本冲突。')
+                return false
+              }
               if (window.innerWidth < 1010) setAgentOpen(false)
-              showReview(target, change)
+              return true
             }}
             showResults={showResults}
             preferences={() => personal('preferences')}

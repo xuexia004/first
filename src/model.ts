@@ -16,6 +16,7 @@ export type Scan = {
 export type Note = {
   issue: Issue
   saved?: boolean
+  via?: Work['via']
   verified?: number[]
   draft?: string
   work?: Work
@@ -70,8 +71,12 @@ export function setLocalAccount(id?: string) {
   accountScope = id ? 'account:' + id + ':' : ''
 }
 
+export function localKey(key: string) {
+  return (import.meta.env.MODE === 'showcase' ? 'contriblens:showcase:v1:' : 'contriblens:v1:') + accountScope + key
+}
+
 export function useLocal<T>(key: string, initial: T) {
-  const name = (import.meta.env.MODE === 'showcase' ? 'contriblens:showcase:v1:' : 'contriblens:v1:') + accountScope + key
+  const name = localKey(key)
   const [value, set] = useState<T>(() => {
     try {
       const raw = localStorage.getItem(name)

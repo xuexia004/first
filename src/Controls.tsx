@@ -93,6 +93,10 @@ export function ScanDialog({
       const res = await fetch('/api/scan?repo=' + encodeURIComponent(fullName), {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(35000)]),
       })
+      if (res.status === 401) {
+        setError('站点访问已过期，请刷新页面并重新登录后重试。')
+        return
+      }
       const data = await res.json()
       if (!res.ok || !Array.isArray(data.issues)) {
         setError(data.error || '无法获取扫描结果，请稍后再试。')

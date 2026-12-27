@@ -5,6 +5,8 @@ import { category, prStatus, scoreParts, draftText, type MatchProfile } from './
 import { searchIssues, issueQuery, personalQuery, type SearchResult } from './search'
 import {
   api,
+  changeTracking,
+  evidenceNotice,
   generatePR,
   prReminder,
   progress,
@@ -30,6 +32,7 @@ export type Focus = {
 }
 export type Preview = {
   label: string
+  confirmMessage?: string
   text?: string
   change: Partial<Note>
 }
@@ -109,7 +112,8 @@ export function localPlanner(focus: Focus): Planner {
       discussion: i.discussion?.map((d) => d.body.slice(0, 350)),
     },
     stage: stages[work.step ?? 0],
-    done: progress(work, note?.verified ?? []),
+    evidenceAlert: i && evidenceNotice(i, work),
+    done: i && progress(work, note?.verified ?? [], i),
     path: work.path,
     summary: work.summary?.slice(0, 800),
     checks: work.check?.checks.map((c) => ({ name: c.name, passed: c.passed })),
@@ -138,6 +142,7 @@ export function contributionTools(
   }
   const readIssue = async (signal: AbortSignal) => {
     const i = issue()
+    if (work.evidenceAlert) throw Error(evidenceNotice(i, work))
     if (i.pending || (!i.demo && !i.prCheck)) findings.issue = await requestEvidence(i, signal)
     return issue()
   }
@@ -194,6 +199,11 @@ export function contributionTools(
     '核对 Issue 与重复工作',
     '读取 Issue、匹配依据、负责人、关联 PR 和讨论。',
     async (signal) => {
+      if (work.evidenceAlert) {
+        findings.next = 0
+        return evidenceNotice(issue(), work) +
+          (work.evidenceAlert === 'changed' ? '\n当前负责人 · ' + assignees(issue()) : '')
+      }
       const i = await readIssue(signal)
       const caution =
         category(i) === 'active'
@@ -383,7 +393,9 @@ export function contributionTools(
       }
       const changed = next !== work.edited || work.check?.patch !== check.patch
       const result: Work = { ...base, edited: next, summary, step: 3, check }
-      if (changed) Object.assign(result, { origin: undefined, outcome: undefined, after: undefined })
+      if (changed) Object.assign(result, {
+        origin: undefined, outcome: undefined, after: undefined, exits: undefined, previousRun: undefined,
+      })
       if (check.baseline && check.result)
         Object.assign(result, {
           origin: 'example',
@@ -421,7 +433,11 @@ export function contributionTools(
   tool('prepare_pr', '整理 PR 与待办', '汇总修改与验证，预览 PR 草稿并列出缺口。', async () => {
     const i = issue(),
       pr = generatePR(i, work)
-    const done = progress(work, note?.verified ?? [])
+    if (work.evidenceAlert) {
+      findings.next = 0
+      return evidenceNotice(i, work)
+    }
+    const done = progress(work, note?.verified ?? [], i)
     const todo = stages.slice(0, 4).filter((_, k) => !done[k])
     findings.preview = {
       label:
@@ -463,9 +479,17 @@ export function contributionTools(
         signal,
       )
     if (!tracked) throw Error('无法核实 PR。')
+    if (!i.demo && (number !== tracked.number ||
+        tracked.url.toLowerCase() !== `https://github.com/${i.repo.toLowerCase()}/pull/${number}` ||
+        !Object.hasOwn(states, tracked.state))) throw Error('返回的 PR 与当前仓库或编号不符。')
+    const old = work.pr?.tracked?.number
+    const replacing = old && old !== tracked.number
     findings.preview = {
       label: '在工作区跟进',
-      change: { work: { step: 4, pr: { ...work.pr, tracked } } },
+      confirmMessage: replacing
+        ? `将跟进的 PR 从 #${old} 切换到 #${tracked.number}。原有备忘按编号单独保留。`
+        : undefined,
+      change: { work: { step: 4, pr: changeTracking(work.pr ?? {}, tracked) } },
     }
     return (
       (i.demo ? '模拟 ' : '') +
@@ -480,8 +504,8 @@ export function contributionTools(
     )
   })
   tool('next_step', '检查当前进度', '列出最先需要补齐的步骤和后续操作。', async () => {
-    issue()
-    const done = progress(work, note?.verified ?? [])
+    const i = issue()
+    const done = progress(work, note?.verified ?? [], i)
     const first = done.indexOf(false)
     const next = (first < 0 ? 4 : first) as Stage
     findings.next = next
@@ -490,7 +514,7 @@ export function contributionTools(
       done.slice(0, 4).filter(Boolean).length +
       ' / 4 项准备。\n' +
       [
-        '请人工阅读 Issue、负责人和关联 PR、近期讨论，逐项核对。',
+        evidenceNotice(i, work) || '请人工阅读 Issue、负责人和关联 PR、近期讨论，逐项核对。',
         '选定要修改的文件，并填写调查结论与修改计划。',
         '记录修改前现象、编辑文件，再生成补丁。',
         '检查差异，并运行项目回归测试或导入容器结果。',

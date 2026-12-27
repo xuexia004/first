@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { api } from './workflow'
 import { languages } from './search'
 import type { Issue } from './types'
@@ -125,13 +125,35 @@ export type Thread = {
   hasNext: boolean
 }
 const repositories = new Map<string, { expires: number; value: Repository }>()
+// Use metadata that was already fetched for the detail panel. Never fan out
+// one GitHub request per search row just to compute the initial ranking.
+const listeners = new Set<() => void>()
+let revision = 0
+function subscribe(notify: () => void) {
+  listeners.add(notify)
+  return () => { listeners.delete(notify) }
+}
+const snapshot = () => revision
+
+export function useResolvedLanguages(issues: Issue[]) {
+  useSyncExternalStore(subscribe, snapshot)
+  return issues.map((issue) => {
+    if (issue.demo || issue.language) return issue
+    const cached = repositories.get(issue.repo.toLowerCase())
+    const language = cached && cached.expires > Date.now() && cached.value.language
+    return language ? { ...issue, language } : issue
+  })
+}
+
 export function useRepository(issue: Issue) {
   const [meta, set] = useState<Repository>()
   const [failed, fail] = useState(false)
   const [attempt, retry] = useState(0)
   useEffect(() => {
+    set(undefined)
+    fail(false)
     if (issue.demo) return
-    const cached = repositories.get(issue.repo)
+    const cached = repositories.get(issue.repo.toLowerCase())
     if (cached && cached.expires > Date.now()) {
       set(cached.value)
       return
@@ -147,7 +169,10 @@ export function useRepository(issue: Issue) {
         .then((value) => {
           if (value.repo.toLowerCase() !== issue.repo.toLowerCase()) throw Error()
           if (ctrl.signal.aborted) return
-          repositories.set(issue.repo, { expires: Date.now() + 600000, value })
+          repositories.set(issue.repo.toLowerCase(), { expires: Date.now() + 600000, value })
+          if (repositories.size > 128) repositories.delete(repositories.keys().next().value!)
+          revision++
+          listeners.forEach((notify) => notify())
           set(value)
         })
         .catch(() => {
@@ -159,5 +184,6 @@ export function useRepository(issue: Issue) {
       window.clearTimeout(timer)
     }
   }, [issue.demo, issue.repo, attempt])
-  return { meta, failed, retry: () => retry((n) => n + 1) }
+  const matching = !issue.demo && meta?.repo.toLowerCase() === issue.repo.toLowerCase()
+  return { meta: matching ? meta : undefined, failed, retry: () => retry((n) => n + 1) }
 }

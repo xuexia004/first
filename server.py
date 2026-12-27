@@ -56,7 +56,7 @@ class GitHub:
             headers={
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
-                "User-Agent": "ContribLens/0.4",
+                "User-Agent": "ContribLens/0.5",
             },
         )
         try:

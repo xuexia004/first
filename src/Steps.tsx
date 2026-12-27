@@ -24,6 +24,7 @@ import {
 import {
   api,
   checkFile,
+  editRun,
   resetRun,
   saveFile,
   type Context,
@@ -388,9 +389,7 @@ function Baseline({ work: w, update, issue }: StepProps) {
         <input
           value={w.command ?? ''}
           placeholder="例如 python -m pytest tests/test_client.py"
-          onChange={(e) =>
-            update({ command: e.target.value, after: undefined, outcome: undefined, origin: undefined })
-          }
+          onChange={(e) => update(editRun(w, { command: e.target.value }))}
         />
       </label>
       <label className="work-field">
@@ -398,11 +397,10 @@ function Baseline({ work: w, update, issue }: StepProps) {
         <textarea
           value={w.before ?? ''}
           placeholder="记录失败信息、复现步骤，或文档缺口。"
-          onChange={(e) =>
-            update({ before: e.target.value, after: undefined, outcome: undefined, origin: undefined })
-          }
+          onChange={(e) => update(editRun(w, { before: e.target.value }))}
         />
       </label>
+      <PreviousRun work={w} update={update} />
       <details>
         <summary>如何取得相同版本的源码</summary>
         <p className="explain">在新的目录执行，按贡献指南配置测试依赖。</p>
@@ -412,6 +410,24 @@ function Baseline({ work: w, update, issue }: StepProps) {
         </pre>
       </details>
     </>
+  )
+}
+
+function PreviousRun({ work, update }: Pick<StepProps, 'work' | 'update'>) {
+  const record = work.previousRun
+  if (!record) return null
+  return (
+    <details>
+      <summary>上次验证记录 · 仅本机保留</summary>
+      <p className="explain">恢复将替换当前命令和修改前后记录。请重新验证并选择结论。</p>
+      <pre className="log">{[record.command, record.before, record.after].filter(Boolean).join('\n\n')}</pre>
+      <button className="btn" onClick={() => update({
+        ...editRun(work, { command: record.command, before: record.before, after: record.after }),
+        previousRun: { command: work.command, before: work.before, after: work.after },
+      })}>
+        恢复上次记录
+      </button>
+    </details>
   )
 }
 
@@ -744,6 +760,7 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
             <p className="run-origin">
               {w.origin === 'docker' ? '容器记录 · 提交及补丁匹配' : '手动记录'}
             </p>
+            <PreviousRun work={w} update={update} />
             {w.origin === 'docker' && (
               <p className="explain">如需更改容器结论，请先填写新的验证记录或跳过原因。</p>
             )}
@@ -752,14 +769,7 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
               <input
                 disabled={busy}
                 value={w.command ?? ''}
-                onChange={(e) =>
-                  update({
-                    origin: 'manual',
-                    command: e.target.value,
-                    outcome: undefined,
-                    after: undefined,
-                  })
-                }
+                onChange={(e) => update(editRun(w, { command: e.target.value }))}
               />
             </label>
             <label className="work-field">
@@ -767,9 +777,7 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
               <textarea
                 disabled={busy}
                 value={w.before ?? ''}
-                onChange={(e) =>
-                  update({ origin: 'manual', before: e.target.value, outcome: undefined })
-                }
+                onChange={(e) => update(editRun(w, { before: e.target.value }))}
               />
             </label>
             <label className="work-field">
@@ -777,7 +785,7 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
               <textarea
                 disabled={busy}
                 value={w.after ?? ''}
-                onChange={(e) => update({ origin: 'manual', after: e.target.value, outcome: undefined })}
+                onChange={(e) => update(editRun(w, { after: e.target.value }))}
               />
             </label>
             <div className="subtabs">

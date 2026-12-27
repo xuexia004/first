@@ -2,7 +2,7 @@ import type { Note } from './model'
 import type { PullReference } from './types'
 import type { Work } from './workflow'
 
-export type ActiveSession = { user: { id: string; login: string }; csrf: string }
+export type ActiveSession = { user: { id: string; login: string }; csrf: string; ended?: AbortSignal }
 export type CloudRecord = {
   kind: 'note' | 'profile' | 'conversation'
   key: string
@@ -33,7 +33,11 @@ export class RejectedRecord extends Error {}
 async function request(
   session: ActiveSession, signal?: AbortSignal, record?: CloudRecord, cached?: Snapshot, sharing = false,
 ) {
-  const timeout = AbortSignal.timeout(20000)
+  const signals = [AbortSignal.timeout(20000)]
+  if (signal) signals.push(signal)
+  if (session.ended) signals.push(session.ended)
+  const active = AbortSignal.any(signals)
+  active.throwIfAborted()
   const response = await fetch('/api/sync', {
     method: record ? 'PUT' : 'GET',
     cache: 'no-store',
@@ -45,9 +49,9 @@ async function request(
       ...(!record && !sharing && { 'X-Omit-Conversations': '1' }),
     },
     body: record && JSON.stringify(record),
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    signal: active,
   })
-  signal?.throwIfAborted()
+  active.throwIfAborted()
   if (response.status === 401 || response.status === 403) {
     snapshots.delete(session)
     window.dispatchEvent(new Event('contriblens:session-ended'))
@@ -58,7 +62,7 @@ async function request(
   const conflict = !!record && response.status === 409
   if (!response.ok && !conflict) throw Error('同步服务暂时不可用')
   const data = await response.json()
-  signal?.throwIfAborted()
+  active.throwIfAborted()
   return { data, conflict, etag: response.headers.get('ETag') }
 }
 
@@ -101,7 +105,7 @@ export function projectNote(note?: Note): Note | null {
   if (!note) return null
   const { issue, work } = note
   const result: Note = {
-    ...pick(note, ['saved', 'verified', 'draft']),
+    ...pick(note, ['saved', 'verified', 'draft', 'via']),
     issue: {
       ...pick(issue, ['repo', 'number', 'title', 'body', 'labels', 'updatedAt', 'comments',
         'assignees', 'url', 'language', 'summary', 'suggestion', 'demo', 'pending']),
@@ -112,10 +116,11 @@ export function projectNote(note?: Note): Note | null {
   if (issue.possiblePrs) result.issue.possiblePrs = issue.possiblePrs.map(publicPR)
   if (issue.prCheck) result.issue.prCheck = pick(issue.prCheck, ['timeline', 'open'])
   if (work) {
-    result.work = pick(work, ['step', 'touched', 'summary', 'startedAt', 'via', 'archived'])
+    result.work = pick(work, ['step', 'touched', 'summary', 'startedAt', 'via', 'archived', 'evidenceAlert'])
     const pr = work.pr
     if (pr) {
       const shared = pick(pr, ['title', 'fork', 'head', 'memo']) as NonNullable<Work['pr']>
+      if (pr.memoHistory) shared.memoHistory = pr.memoHistory.map((row) => pick(row, ['number', 'memo']))
       if (pr.tracked) shared.tracked = pick(pr.tracked, ['number', 'title', 'url', 'state', 'updatedAt', 'comments'])
       if (pr.bodyBasis && pr.body !== undefined) {
         shared.body = pr.body
@@ -128,7 +133,7 @@ export function projectNote(note?: Note): Note | null {
 }
 
 function privateWork(work: Work) {
-  const { step, touched, summary, pr, via, archived, startedAt, ...privateFields } = work
+  const { step, touched, summary, pr, via, archived, startedAt, evidenceAlert, ...privateFields } = work
   const previousBody = pr?.previousBody ?? (pr?.bodyBasis ? undefined : pr?.body)
   return previousBody === undefined ? privateFields : { ...privateFields, pr: { previousBody } }
 }

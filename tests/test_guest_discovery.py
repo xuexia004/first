@@ -83,7 +83,7 @@ class GuestDiscovery(unittest.TestCase):
             self.opener.side_effect = HTTPError("https://api.github.com", 404, "Not Found", {}, None)
             self.assertIn("error", self.request("repository?repo=demo/app", 404))
             request = self.opener.call_args.args[0]
-            self.assertEqual(request.get_header("User-agent"), "ContribLens/0.4")
+            self.assertEqual(request.get_header("User-agent"), "ContribLens/0.5")
             self.assertEqual(request.full_url, "https://api.github.com/repos/demo/app")
             self.assertTrue(slot.acquire(blocking=False))
             slot.release()

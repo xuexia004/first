@@ -9,3 +9,4 @@ __pycache__/
 showcase/
 !.env.example
 .venv/
+.vercel/

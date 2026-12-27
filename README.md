@@ -1,8 +1,8 @@
-# ContribLens v0.4.1
+# ContribLens v0.5.0
 
 ContribLens 是支持桌面和移动浏览器的开源贡献工作台。你可以发现 GitHub Issue、核对已有工作、调查源码、制作单文件补丁、记录回归结果，再准备和跟进 PR。**留言、提交代码、推送分支和发布 PR 均由你完成。**
 
-[查看 v0.4.1 上线检查与性能结果](docs/launch-0.4.1.md)
+[v0.5.0 修复清单与验收结果](docs/launch-0.5.0.md) · [上一版性能基线](docs/launch-0.4.1.md)
 
 ## 直接体验演示
 
@@ -44,6 +44,12 @@ docker compose -f compose.yaml -f deploy/compose.https.yaml up -d --build --wait
 - 默认禁用索引。在准备好公开收录的 HTTPS 网站上显式设置 `SITE_INDEXABLE=1`。检查 `/robots.txt`、`/sitemap.xml`、首页规范地址和 `/share.jpg`。网站地图只含首页、隐私和条款。个人预览保持禁止收录。访问控制由上游身份验证完成。
 - 公开只读响应启用压缩，带内容指纹的静态资源长期缓存。API 按请求类型限制每分钟频率，搜索、扫描和推荐共享每个来源每分钟 12 次的额度，超限返回 429 和 `Retry-After`。计数保存在单个后端进程中。使用多个进程或实例时，请在共享网关或集中存储中实施统一限流。
 - 完整版和离线版的构建命令均会运行 `scripts/check-frontend.mjs`，检查常见凭据格式、敏感文件与构建环境中已知的密钥值。密钥仅配置在服务端，请勿通过 `VITE_*` 变量注入客户端。检查无法识别所有秘密，已经泄露的密钥应立即撤销并轮换。
+
+### 可选的独立游客包
+
+需要完整的账号与同步功能时，使用上面的 Docker Compose 方式。只需演示真实 GitHub 只读功能时，也可在已构建的项目根目录运行 `python3 scripts/stage_public.py ../contriblens-guest`，将前端和 Python 函数导出到仓库外的新目录。脚本只复制列出的运行文件，不上传或发布。不要在输出目录内存放凭据或数据库备份。
+
+该目录带有 Vercel 配置，入口为 `api/index.py`。生产域名可用 `APP_ORIGIN` 指定，否则读取平台的部署域名。此入口禁用数据库登录、GitHub App 注册、统计报表和本机模型，所有进度保存在当前浏览器。公开服务仍受 GitHub API 配额和托管平台超时限制。
 
 ### 访问统计
 
@@ -256,6 +262,7 @@ python -B tests/accounts/profile_journey.py /usr/bin/chromium /tmp/contriblens-q
 python -B tests/accounts/run_journey.py /usr/bin/chromium /tmp/contriblens-qa
 python -B tests/accounts/conflict_journey.py /usr/bin/chromium /tmp/contriblens-qa
 python -B tests/accounts/privacy_journey.py /usr/bin/chromium /tmp/contriblens-qa
+python -B tests/accounts/recovery_journey.py /usr/bin/chromium /tmp/contriblens-qa
 ```
 
 将 Chromium 路径换成本机安装位置。设置 `TEST_RLS_ROLE=1` 可额外检查受限数据库角色的行级安全策略。该用例需测试管理员能创建临时角色并切换角色，测试结束后回滚。
@@ -267,10 +274,10 @@ python -B tests/accounts/privacy_journey.py /usr/bin/chromium /tmp/contriblens-q
 也可在项目根目录将演示站部署到 Docker。镜像中仅添加演示 HTML 和 Nginx 配置，使用非特权用户，容器健康检查直接读取首页。
 
 ```sh
-docker build -f deploy/Dockerfile -t contriblens:0.4.1 .
-docker run -d --name contriblens-v03 --restart unless-stopped \
+docker build -f deploy/Dockerfile -t contriblens:0.5.0 .
+docker run -d --name contriblens-v05 --restart unless-stopped \
   --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL \
-  --security-opt no-new-privileges -p 3100:3100 contriblens:0.4.1
+  --security-opt no-new-privileges -p 127.0.0.1:3100:3100 contriblens:0.5.0
 ```
 
 容器监听 3100，外部访问还需对应的托管入口和 HTTPS 证书。网站根路径为 `/`，探活地址为 `/healthz`。更新时可先把新镜像部署到备用端口，通过验收后再切换入口，保留上一版镜像以便回滚。
@@ -285,5 +292,8 @@ python3 -B tests/feed_desktop.py /usr/bin/chromium
 python3 -B tests/menus_desktop.py /usr/bin/chromium
 python3 -B tests/notes_desktop.py /usr/bin/chromium
 python3 -B tests/pr_safety_desktop.py /usr/bin/chromium
+python3 -B tests/workflow_desktop.py /usr/bin/chromium
+python3 -B tests/search_journey.py /usr/bin/chromium
+python3 -B tests/navigation.py /usr/bin/chromium
 python3 -B tests/showcase_desktop.py /usr/bin/chromium http://127.0.0.1:3100/
 ```

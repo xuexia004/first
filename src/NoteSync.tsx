@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { persist, readNote, sameContent, type Notes, type Conflict } from './notes'
 import type { Note } from './model'
 import { getRecords, type ActiveSession, type CloudRecord, type CloudStatus } from './cloudSync'
+import { allowsChatSync } from './accountData'
 import { replicate, resolveCloud } from './noteReplication'
 import { saveFile, stages } from './workflow'
 import './note-sync.css'
@@ -26,7 +27,16 @@ export function useNotes(
   const syncNow = useCallback(async () => { await cloud.current?.run() }, [])
   const current = useRef(notes)
   const pending = useRef(new Set<string>())
+  const writing = useRef(new Map<string, Promise<unknown>>())
+  const writeErrors = useRef(new Set<string>())
   const unresolved = useRef(new Set<string>())
+
+  // Await the actual IndexedDB transaction and any edits coalesced behind it.
+  // Never wait for a follow-up write from inside the Web Lock it also needs.
+  const committed = useCallback(async (id: string) => {
+    while (writing.current.has(id)) await writing.current.get(id)
+    return !!db && !pending.current.has(id) && !unresolved.current.has(id) && !writeErrors.current.has(id)
+  }, [db])
 
   function replace(next: Notes) {
     current.current = next
@@ -49,6 +59,8 @@ export function useNotes(
       const sent = current.current[id]
       const conflict = await persist(db, id, base, sent)
       pending.current.delete(id)
+      writing.current.delete(id)
+      writeErrors.current.delete(id)
       if (conflict) {
         unresolved.current.add(id)
         setConflicts((list) => [...list, conflict])
@@ -62,11 +74,13 @@ export function useNotes(
     function fail() {
       setFailed(true)
       pending.current.delete(id)
+      writing.current.delete(id)
+      writeErrors.current.add(id)
     }
     // Web Locks coalesce edits before the transaction. IndexedDB also protects
     // tabs on browsers that do not support Web Locks.
     const op = navigator.locks ? navigator.locks.request(session ? db.name + ':notes' : 'contriblens:notes', write) : write()
-    void op.catch(fail)
+    writing.current.set(id, op.catch(fail))
   }
 
   function update(change: (prev: Notes) => Notes) {
@@ -88,7 +102,7 @@ export function useNotes(
       try {
         const remote = await readNote(db, id)
         if (!live || current.current[id] !== previous || unresolved.current.has(id)) return
-        if (location.hash === '#review/' + encodeURIComponent(id)) {
+        if (previous && location.hash === '#review/' + encodeURIComponent(id)) {
           setStale(sameContent(remote, previous) ? '' : id)
         } else accept(id, remote)
       } catch {
@@ -115,7 +129,7 @@ export function useNotes(
   useEffect(() => {
     if (!session || !db) return
     const controller = new AbortController()
-    const { signal } = controller
+    const signal = session.ended ? AbortSignal.any([controller.signal, session.ended]) : controller.signal
     const database = db
     const account = session
     let timer: number | undefined
@@ -127,7 +141,7 @@ export function useNotes(
     async function sync() {
       setStatus('syncing')
       try {
-        const records = await getRecords(account, signal, sharing)
+        const records = await getRecords(account, signal, sharing && allowsChatSync(account))
         signal.throwIfAborted()
         onSnapshot.current?.(records)
         const retry = await replicate(database, account, records, signal, {
@@ -154,6 +168,7 @@ export function useNotes(
       }
     }
     function run() {
+      if (signal.aborted) return Promise.resolve()
       if (running) {
         again = true
         return running
@@ -233,7 +248,7 @@ export function useNotes(
     else return load(id)
   }
   const cloudStatus: CloudStatus = conflicts.some((item) => item.cloud) ? 'conflict' : status
-  return { notes, update, failed, stale, load, conflict: conflicts[0], resolve, cloudStatus, syncNow }
+  return { notes, update, committed, failed, stale, load, conflict: conflicts[0], resolve, cloudStatus, syncNow }
 }
 
 function differences(note?: Note) {

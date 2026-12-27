@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { putRecord, type ActiveSession, type CloudRecord, type CloudStatus } from './cloudSync'
 import { type Trace } from './pi'
-import { defaultSkills, useLocal } from './model'
+import { defaultSkills, localKey, useLocal } from './model'
 
 export type Turn = { q: string; answer: string; trace: Trace[]; error?: boolean; mode: string }
 type Item = CloudRecord & { dirty?: boolean; conflict?: CloudRecord; failed?: boolean }
@@ -52,10 +52,19 @@ function readPending(key: string): Store {
   catch { return {} }
 }
 
+// Use the existing per-account key. Unlike ordinary preferences, consent must
+// never be written back by another tab mounting with an outdated value.
+export function allowsChatSync(session: ActiveSession) {
+  try { return !session.ended?.aborted && localStorage.getItem(localKey('share-pi')) === 'true' }
+  catch { return false }
+}
+
 export function useAccountData(session?: ActiveSession) {
   const [skills, changeSkills, skillError] = useLocal('skills', defaultSkills)
   const [settings, changeSettings, settingsError] = useLocal('personal', emptySettings)
-  const [consent, setConsent, consentError] = useLocal('share-pi', false)
+  const [sharing, setSharing] = useState(() => !!session && allowsChatSync(session))
+  const [consentError, setConsentError] = useState(false)
+  const uploads = useRef<AbortController | null>(null)
   const key = 'contriblens:pending:' + session?.user.id
   const [initial] = useState<Store>(() => session ? readPending(key) : {})
   const data = useRef(initial)
@@ -65,7 +74,38 @@ export function useAccountData(session?: ActiveSession) {
   const sending = useRef(new Set<string>())
   const [storageError, setStorageError] = useState(false)
   const [, render] = useState(0)
-  const sharing = !!session && consent
+
+  const refreshConsent = useCallback(() => {
+    if (!session) return
+    const enabled = allowsChatSync(session)
+    if (!enabled) {
+      uploads.current?.abort()
+      uploads.current = null
+      // Keep unsent outbox entries paused. Only a new opt-in can resume them.
+      for (const [k, item] of Object.entries(data.current)) {
+        if (item.kind === 'conversation' && !item.dirty) delete data.current[k]
+      }
+    }
+    setSharing(enabled)
+  }, [session])
+
+  useEffect(() => {
+    if (!session) return
+    const name = localKey('share-pi')
+    function changed(e: StorageEvent) {
+      if (e.key === null || e.key === name) refreshConsent()
+    }
+    window.addEventListener('storage', changed)
+    window.addEventListener('focus', refreshConsent)
+    document.addEventListener('visibilitychange', refreshConsent)
+    refreshConsent()
+    return () => {
+      uploads.current?.abort()
+      window.removeEventListener('storage', changed)
+      window.removeEventListener('focus', refreshConsent)
+      document.removeEventListener('visibilitychange', refreshConsent)
+    }
+  }, [session, refreshConsent])
 
   function publish() {
     render(n => n + 1)
@@ -116,7 +156,12 @@ export function useAccountData(session?: ActiveSession) {
     try {
       while (store[k].dirty && !store[k].conflict) {
         const sent = store[k]
-        const { record, conflict } = await putRecord(session, project(sent))
+        // A storage event can arrive after a pending turn, retry or conflict
+        // resolution. Re-check the device setting immediately before each PUT.
+        const chat = sent.kind === 'conversation'
+        if (chat && (!sharing || !allowsChatSync(session))) break
+        const signal = chat ? (uploads.current ??= new AbortController()).signal : undefined
+        const { record, conflict } = await putRecord(session, project(sent), signal)
         if (conflict) {
           // A restored database may have an earlier revision. Never spin on a 409.
           const latest = store[k]
@@ -127,8 +172,10 @@ export function useAccountData(session?: ActiveSession) {
           store[k] = { ...latest, version: record.version, failed: false, dirty: !equal(latest, record) }
         }
       }
-    } catch {
-      store[k] = { ...store[k], failed: true }
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        store[k] = { ...store[k], failed: true }
+      }
     } finally {
       sending.current.delete(k)
       publish()
@@ -136,12 +183,13 @@ export function useAccountData(session?: ActiveSession) {
   }
 
   function onRecords(records: CloudRecord[]) {
+    const chats = sharing && session && allowsChatSync(session)
     for (const record of records) {
-      if (record.kind === 'note' || (record.kind === 'conversation' && !sharing)) continue
+      if (record.kind === 'note' || (record.kind === 'conversation' && !chats)) continue
       if (!sending.current.has(id(record))) receive(record)
     }
     for (const [k, item] of Object.entries(data.current)) {
-      if (item.kind !== 'conversation' || sharing) void flush(k)
+      if (item.kind !== 'conversation' || chats) void flush(k)
     }
     publish()
   }
@@ -157,13 +205,13 @@ export function useAccountData(session?: ActiveSession) {
   }
 
   function consentToChats(enabled: boolean) {
-    if (!enabled) {
-      // Discard downloaded history when returning to the local conversation.
-      for (const [k, item] of Object.entries(data.current)) {
-        if (item.kind === 'conversation' && !item.dirty) delete data.current[k]
-      }
-    }
-    setConsent(enabled)
+    if (!session) return
+    try {
+      if (enabled) localStorage.setItem(localKey('share-pi'), 'true')
+      else localStorage.removeItem(localKey('share-pi'))
+      setConsentError(false)
+    } catch { setConsentError(true) }
+    refreshConsent()
   }
 
   function storeProfile({ skills, ...other }: Profile) {
@@ -192,6 +240,7 @@ export function useAccountData(session?: ActiveSession) {
     return {
       turns: read(),
       setTurns: (update: Turn[] | ((prev: Turn[]) => Turn[])) => {
+        if (!session || !allowsChatSync(session)) return
         const turns = typeof update === 'function' ? update(read()) : update
         edit(k, turns.length ? { turns } : null)
       },

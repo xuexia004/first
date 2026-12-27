@@ -19,6 +19,7 @@ from sqlalchemy import delete, func, select, update
 
 from backend.accounts import CALLBACK, MAX_BODY, install_accounts
 from backend.models import BrowserSession, LoginAttempt, Record, User
+from backend.projection import Work
 
 ORIGIN = "https://contriblens.example"
 SESSION = "__Host-contriblens_session"
@@ -49,6 +50,19 @@ def application(**overrides):
 
 
 class Guests(unittest.TestCase):
+    def test_synced_warning_and_history_keep_local_run_private(self):
+        memo = {"number": 72, "memo": "Review formatting"}
+        data = {"evidenceAlert": "changed", "pr": {"memoHistory": [memo]}}
+        self.assertEqual(Work.model_validate(data).model_dump(exclude_unset=True), data)
+        for change in (
+            {"previousRun": {"after": "local output"}},
+            {"evidenceAlert": "unknown"},
+            {"pr": {"memoHistory": [memo, memo]}},
+            {"pr": {"memoHistory": [{**memo, "command": "private"}]}},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                Work.model_validate(change)
+
     def test_partial_config_never_requires_database(self):
         for missing in SETTINGS:
             with self.subTest(missing=missing):

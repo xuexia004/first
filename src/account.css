@@ -1,4 +1,11 @@
 .pi-shared { font-size: 12px; color: var(--green); }
+.session-recovery {
+  width: min(420px, calc(100% - 32px));
+  margin: 18vh auto;
+  padding: 28px;
+}
+.session-recovery h1 { margin: 0; font-size: 22px; }
+.session-recovery p { color: var(--muted); line-height: 1.7; margin: 12px 0 22px; }
 
 .wrap.personal {
   max-width: 1220px;

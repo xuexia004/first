@@ -138,7 +138,7 @@ export function scoreParts(
   const hint = '匹配度与负责人、关联 PR 独立计算。'
   return [
     {
-      label: tech ? tech + (languageMatch || taggedMatch ? ' 匹配' : ' 关键词') : '技术栈未匹配',
+      label: tech ? tech + (languageMatch || taggedMatch ? ' 匹配' : ' 关键词') : issue.language ? '技术栈未匹配' : '仓库语言待核实',
       points: languageMatch || taggedMatch ? 30 : keyword ? 18 : 0,
       hint: '技术栈 30 分，按仓库语言或标签匹配。仅命中标题或仓库名计 18 分。',
     },

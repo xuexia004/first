@@ -15,11 +15,13 @@ import { Investigation, Changes, Verification } from './Steps'
 import { PullRequest } from './PullRequest'
 import {
   contributionReport,
+  evidenceNotice,
   progress,
   saveFile,
   stages,
   states,
   type Stage,
+  type StatusListener,
   type Work,
 } from './workflow'
 import { issueId, repoName, type Note } from './model'
@@ -28,6 +30,7 @@ import type { Issue } from './types'
 type WorkspaceProps = {
   issue: Issue
   refresh: () => void
+  onStatus: StatusListener
   refreshing: boolean
   stale?: boolean
   note?: Note
@@ -41,9 +44,9 @@ export function Workspace(props: WorkspaceProps) {
   const { issue, note, update, back, toggle, toast } = props
   const work = note?.work ?? {}
   const step = work.step ?? 0
-  // Older saved tasks may have been checked against the timeline only.
-  const done = progress(work, !issue.demo && (!issue.prCheck || issue.pending) ? [] : note?.verified ?? [])
-  const ready = done.slice(0, 4).every(Boolean)
+  const notice = evidenceNotice(issue, work)
+  const done = progress(work, note?.verified ?? [], issue)
+  const ready = !props.refreshing && done.slice(0, 4).every(Boolean)
   function patch(change: Partial<Work>) {
     update({ work: { ...change, touched: new Date().toISOString() } })
   }
@@ -65,7 +68,8 @@ export function Workspace(props: WorkspaceProps) {
         <SourceLink issue={issue} />
         <button
           className="text-btn export"
-          disabled={props.stale}
+          disabled={props.stale || props.refreshing || !!notice}
+          title={notice || undefined}
           onClick={() =>
             saveFile(
               'issue-' + issue.number + '.md',
@@ -79,6 +83,9 @@ export function Workspace(props: WorkspaceProps) {
         <SaveButton saved={!!note?.saved} onClick={toggle} />
       </div>
       <h1>{issue.title}</h1>
+      {step !== 0 && notice && (
+        <p role="alert" className="pr-alert">{notice} <button className="text-btn" onClick={() => go(0)}>返回核对</button></p>
+      )}
       <div className="flow" aria-label="贡献步骤">
         {stages.map((s, k) => (
           <button
@@ -164,7 +171,7 @@ export function Records({ notes, open, remove, exit }: RecordsProps) {
               key = issueId(i),
               w = n.work!,
               pr = w.pr?.tracked
-            const steps = progress(w, n.verified ?? [])
+            const steps = progress(w, n.verified ?? [], i)
             return (
               <div key={key} className="record">
                 <div>

@@ -261,6 +261,21 @@
 .panel-inner details {
   font-size: 14px;
 }
+.workspace > .pr-alert,
+.evidence > .pr-alert {
+  color: var(--accent-dark);
+  background: #ffefdf;
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.workspace > .pr-alert { margin-bottom: 16px; }
+.evidence > .pr-alert { margin: 12px 18px 0; }
+.pr-track details,
+.pr-track details > div,
+.panel-inner details > button { margin-top: 10px; }
+.pr-track summary { cursor: pointer; color: var(--accent); }
 .panel-inner details p,
 .panel-inner details pre {
   margin-top: 10px;

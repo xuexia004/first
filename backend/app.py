@@ -97,7 +97,7 @@ def create_app():
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "version": "0.4.1"}
+        return {"status": "ok", "version": "0.5.0"}
 
     @app.get("/api/assistant")
     def capabilities():
