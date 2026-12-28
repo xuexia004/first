@@ -147,7 +147,11 @@ export function PullRequest(props: StageProps) {
         <div className="pr-heading">
           <GitPullRequest />
           <h2>PR 草稿</h2>
-          <span>{issue.demo ? '模拟演练' : '尚未发布'}</span>
+          <span>
+            {issue.demo ? '模拟演练' : tracked
+              ? `已关联 #${tracked.number} · ${states[tracked.state]}`
+              : '未关联 PR'}
+          </span>
         </div>
         <div className="pr-pad">
           <div className="pr-line">
