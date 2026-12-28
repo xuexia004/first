@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+import logging
 import os
 from pathlib import Path
 from contextlib import asynccontextmanager, contextmanager
@@ -26,9 +27,27 @@ from investigation import ScanError
 
 @asynccontextmanager
 async def lifespan(app):
+    cleanup = getattr(app.state, "fork_cleanup", None)
+    stop = asyncio.Event()
+
+    async def watch():
+        while not stop.is_set():
+            try:
+                await run_in_threadpool(cleanup.poll)
+            except Exception:
+                logging.warning("Fork cleanup check unavailable. No automatic retry of deletion.")
+            try:
+                await asyncio.wait_for(stop.wait(), 60)
+            except TimeoutError:
+                pass
+
+    task = asyncio.create_task(watch()) if cleanup else None
     try:
         yield
     finally:
+        stop.set()
+        if task:
+            await task
         engine = getattr(app.state, "account_engine", None)
         if engine is not None:
             await run_in_threadpool(engine.dispose)

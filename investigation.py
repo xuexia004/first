@@ -130,6 +130,35 @@ def source_file(client, repo, ref, path):
     return {"path": path, "content": content, "url": f"https://github.com/{repo}/blob/{ref}/{encoded}"}
 
 
+def recent_reviews(client, repo, number):
+    """Keep the latest submitted human and bot reviews separate from comment counts."""
+    latest = {}
+    try:
+        for page in range(1, 4):
+            rows, more = client.get(f"/repos/{repo}/pulls/{number}/reviews?per_page=100&page={page}")
+            if not isinstance(rows, list):
+                return None
+            for row in rows:
+                if row["state"] == "PENDING":
+                    continue
+                user = row.get("user") or {}
+                bot = user.get("type") == "Bot" or user.get("login", "").endswith("[bot]")
+                body = re.sub(r"<!--.*?-->", "", row.get("body") or "", flags=re.S)
+                body = re.split(r"<details\b", body, maxsplit=1, flags=re.I)[0]
+                excerpt = " ".join(body.strip().lstrip("# ").replace("**", "").split())
+                latest[bot] = {
+                    "id": row["id"], "author": user.get("login") or "ghost", "bot": bot,
+                    "state": row["state"], "submittedAt": row["submitted_at"],
+                    "excerpt": excerpt[:180] + ("…" if len(excerpt) > 180 else ""),
+                }
+            if not more:
+                return sorted(latest.values(), key=lambda r: r["submittedAt"], reverse=True)
+    except (ScanError, AttributeError, KeyError, TypeError, ValueError):
+        pass
+    # Do not present the first page as current or block the core PR status.
+    return None
+
+
 def pull_request(client, repo, number):
     data, _ = client.get(f"/repos/{repo}/pulls/{number}")
     state = data["state"]
@@ -146,4 +175,5 @@ def pull_request(client, repo, number):
         "state": state,
         "updatedAt": data["updated_at"],
         "comments": data["comments"] + data.get("review_comments", 0),
+        "reviews": recent_reviews(client, repo, number),
     }

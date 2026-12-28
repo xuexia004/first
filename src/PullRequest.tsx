@@ -1,8 +1,23 @@
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { ArrowUpRight, ClipboardCheck, Copy, GitPullRequest, RefreshCw, RotateCcw } from 'lucide-react'
 import { changeTracking, evidenceNotice, generatePR, prReminder, states, type StageProps, type Tracked, type PRWork } from './workflow'
 import { reviewDraft } from './prDraft'
 import { Select } from './SelectMenu'
+import { ForkCleanup } from './ForkCleanup'
+import { issueId } from './model'
+import type { ActiveSession } from './cloudSync'
+
+type Review = {
+  id: number
+  author: string
+  bot: boolean
+  state: string
+  submittedAt: string
+  excerpt: string
+}
+const outcomes: Record<string, string> = {
+  COMMENTED: '已评论', APPROVED: '已批准', CHANGES_REQUESTED: '要求修改', DISMISSED: '评审已撤销',
+}
 
 function prNumber(value: string, repo: string) {
   const text = value.trim()
@@ -42,7 +57,7 @@ function compareUrl(
   return url
 }
 
-export function PullRequest(props: StageProps) {
+export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession }) {
   const { issue, work, update, toast, ready } = props
   const pr = work.pr ?? {}
   const generated = generatePR(issue, work)
@@ -61,6 +76,8 @@ export function PullRequest(props: StageProps) {
   const [input, setInput] = useState('')
   const [error, setError] = useState('')
   const [request, setRequest] = useState<number | null>(null)
+  const [checked, setChecked] = useState<{ number: number; at: number; reviews?: Review[] | null }>()
+  const lastAttempt = useRef<{ number: number; at: number } | null>(null)
 
   // Approval belongs to one visit, one set of evidence and one destination.
   useEffect(() => {
@@ -95,14 +112,45 @@ export function PullRequest(props: StageProps) {
   }
 
   // A response must merge with the latest edits, including notes typed while waiting.
-  const accept = useEffectEvent((data: Tracked) => {
-    save(changeTracking(pr, data))
+  const accept = useEffectEvent((result: Tracked & { reviews?: Review[] | null }, original?: number) => {
+    if (props.stale || tracked?.number !== original) return
+    const { reviews, ...data } = result
+    if (tracked && (Date.parse(data.updatedAt) < Date.parse(tracked.updatedAt)
+        || (tracked.state === 'merged' && data.state !== 'merged'))) {
+      setError('GitHub 返回旧状态，保留上次记录。')
+      return
+    }
+    setChecked({ number: data.number, at: Date.now(), reviews })
+    const changed = !tracked || tracked.state !== data.state || tracked.comments !== data.comments
+      || tracked.updatedAt !== data.updatedAt || tracked.title !== data.title
+    if (changed) save(changeTracking(pr, data))
     setInput('')
-    toast(tracked ? 'PR 状态已更新' : '已关联 PR #' + data.number)
+    if (changed) toast(tracked ? 'PR 状态已更新' : '已关联 PR #' + data.number)
   })
+
+  const refresh = useEffectEvent(() => {
+    if (!tracked || document.hidden || props.stale || request !== null) return
+    const last = lastAttempt.current
+    if (last?.number === tracked.number && Date.now() - last.at < 300000) return
+    setError('')
+    setRequest(tracked.number)
+  })
+  useEffect(() => {
+    if (issue.demo || !tracked) return
+    refresh()
+    const timer = tracked.state === 'merged' ? undefined : window.setInterval(() => refresh(), 30000)
+    const onVisible = () => refresh()
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [issue.demo, tracked?.number, tracked?.state])
 
   useEffect(() => {
     if (request === null || issue.demo) return
+    lastAttempt.current = { number: request, at: Date.now() }
+    const original = tracked?.number
     const controller = new AbortController()
     const params = new URLSearchParams({ repo: issue.repo, number: String(request) })
     async function lookup() {
@@ -116,13 +164,14 @@ export function PullRequest(props: StageProps) {
         if (
           !res.ok ||
           data.number !== request ||
-          !Object.hasOwn(states, data.state) ||
+          !Object.hasOwn(states, data.state) || !Number.isFinite(Date.parse(data.updatedAt)) ||
+          typeof data.title !== 'string' || !Number.isSafeInteger(data.comments) || data.comments < 0 ||
           prNumber(data.url, issue.repo) !== request
         ) {
           setError(data.error || '未能核实这条 PR，请检查编号。')
           return
         }
-        accept(data)
+        accept(data, original)
       } catch {
         if (!controller.signal.aborted) setError('无法读取 PR，请稍后重试。')
       } finally {
@@ -409,6 +458,20 @@ export function PullRequest(props: StageProps) {
                     {tracked.comments} 条评论 · 更新于{' '}
                     {new Date(tracked.updatedAt).toLocaleString('zh-CN')}
                   </p>
+                  {!issue.demo && checked?.number === tracked.number && <>
+                    <p>上次核对 {new Date(checked.at).toLocaleTimeString('zh-CN')}
+                      {tracked.state !== 'merged' && ' · 页面可见时每 5 分钟更新'}</p>
+                    {checked.reviews === null && <p>未能完整读取评审，请在 GitHub 查看。</p>}
+                    {checked.reviews?.map(review => (
+                      <div className="pr-review" key={review.id}>
+                        <a href={tracked.url + '#pullrequestreview-' + review.id} target="_blank" rel="noreferrer">
+                          {review.bot ? '最近自动评审' : '最近人工评审'} · {outcomes[review.state] ?? review.state}
+                        </a>
+                        <p>{review.author} · {new Date(review.submittedAt).toLocaleString('zh-CN')}</p>
+                        {review.excerpt && <p dir="auto">{review.excerpt}</p>}
+                      </div>
+                    ))}
+                  </>}
                 </div>
                 <div className="pr-line">
                   {issue.demo ? (
@@ -446,6 +509,8 @@ export function PullRequest(props: StageProps) {
                     onClick={() => {
                       setError('')
                       setApproved(false)
+                      lastAttempt.current = null
+                      setChecked(undefined)
                       save(issue.demo ? { tracked: undefined } : changeTracking(pr))
                       toast('已解除关联，保留跟进备忘。')
                     }}
@@ -453,6 +518,10 @@ export function PullRequest(props: StageProps) {
                     {issue.demo ? '重置模拟' : '解除关联'}
                   </button>
                 </div>
+                {!issue.demo && props.cleanupSession && (
+                  <ForkCleanup key={tracked.number} session={props.cleanupSession} task={issueId(issue)}
+                    number={tracked.number} open={tracked.state === 'open' || tracked.state === 'draft'} />
+                )}
               </>
             ) : issue.demo ? (
               <p>模拟提交后，可在这里切换评审和合并状态。</p>

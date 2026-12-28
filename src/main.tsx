@@ -814,6 +814,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             />
           </div>
           <Workspace
+            cleanupSession={account.local && account.session?.user.id.match(/^\d+$/) ? account.session : undefined}
             onStatus={onStatus}
             key={issueId(review)}
             stale={sync.stale === issueId(review) || conflict?.id === issueId(review)}

@@ -212,7 +212,7 @@ def install_accounts(app: FastAPI, local_dir=None):
         response.set_cookie(session_cookie, session, max_age=int(SESSION_TTL.total_seconds()), **cookie_args)
         return response
 
-    def authorized(request: Request, operation: Literal["session", "snapshot", "logout", "change"],
+    def authorized(request: Request, operation: Literal["session", "snapshot", "logout", "change", "fork"],
                    body: bytearray | None = None):
         raw = request.cookies.get(session_cookie, "")
         guest = _json({"configured": provider is not None, "user": None,
@@ -256,6 +256,8 @@ def install_accounts(app: FastAPI, local_dir=None):
                     return _error(403, "请求来源无效。")
                 if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
                     return _error(415, "请使用 JSON。")
+                if operation == "fork" and local:
+                    return uid, db.get(User, uid).login
                 if operation == "logout":
                     db.delete(session)
                     response = _json({"ok": True})
@@ -267,9 +269,15 @@ def install_accounts(app: FastAPI, local_dir=None):
                 except ValidationError:
                     return _error(422, "同步内容或版本无效。")
                 status, data = apply_change(db, uid, change)
+                if local and uid > 0 and status == 200 and change.kind == "note":
+                    fork_cleanup.detach(db, uid, change.key, change.value)
                 return _json(data, status)
         except SQLAlchemyError:
             return _error(503, "账号服务暂不可用，请稍后重试。")
+
+    if local:
+        from . import fork_cleanup
+        fork_cleanup.mount(app, engine, lambda request: authorized(request, "fork"))
 
     @app.get("/api/session")
     def current_session(request: Request):

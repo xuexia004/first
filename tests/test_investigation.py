@@ -136,12 +136,30 @@ class InvestigationTests(unittest.TestCase):
         ]:
             pr = {"number": 2, "state": state, "draft": draft, "merged": merged, "comments": 4,
                   "review_comments": 3, "title": "Fix", "updated_at": "2026-01-03T00:00:00Z"}
-            with patch.object(server.GitHub, "get", side_effect=[(META, False), (pr, False)]):
+            with patch.object(server.GitHub, "get", side_effect=[(META, False), (pr, False), ([], False)]):
                 status, data = self.request("/api/pr?repo=demo/tool&number=2")
             self.assertEqual(status, 200)
+            self.assertEqual(data["reviews"], [])
             self.assertEqual(data["state"], expected)
             self.assertEqual(data["comments"], 7)
             self.assertEqual(data["url"], "https://github.com/demo/tool/pull/2")
+
+    def test_human_and_bot_reviews_are_separate_and_paginated(self):
+        human = dict(id=1, user={"login": "ann", "type": "User"}, state="CHANGES_REQUESTED",
+                     submitted_at="2026-01-01T04:03:00Z", body="Fix")
+        bot = dict(human, id=2, user={"login": "test[bot]"}, state="COMMENTED",
+                   body="<!-- hidden -->\n### Approval **recommended**\n<details>Context</details>",
+                   submitted_at="2026-01-02T04:03:00Z")
+        final = dict(human, id=3, state="APPROVED", body=None, submitted_at="2026-01-03T04:03:00Z")
+        client = server.GitHub()
+        with patch.object(client, "get", side_effect=[([human, bot], True), ([final], False)]):
+            rows = server.investigation.recent_reviews(client, REPO, 2)
+        self.assertEqual([r["id"] for r in rows], [3, 2])
+        self.assertEqual([r["bot"] for r in rows], [False, True])
+        self.assertEqual(rows[1]["state"], "COMMENTED")
+        self.assertEqual(rows[1]["excerpt"], "Approval recommended")
+        with patch.object(client, "get", side_effect=[([human], True), server.ScanError(429, "limit")]):
+            self.assertIsNone(server.investigation.recent_reviews(client, REPO, 2))
 
     def test_post_validation_and_lab_dispatch(self):
         with patch("lab.run_lab", return_value={"ok": True}) as run:

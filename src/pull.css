@@ -143,6 +143,12 @@
 .pr-record p {
   margin-top: 3px;
 }
+.pr-review {
+  border-left: 2px solid var(--line);
+  padding-left: 12px;
+  margin-top: 14px;
+  font-size: 14px;
+}
 .pr-heading .pr-status {
   padding: 3px 10px;
   border-radius: 20px;
@@ -158,6 +164,22 @@
 }
 .pr-memo {
   margin-top: 17px;
+}
+.fork-cleanup {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.fork-cleanup summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+.fork-cleanup > * + * {
+  margin-top: 9px;
+}
+.fork-cleanup input {
+  margin-top: 5px;
 }
 .pr-memo textarea {
   min-height: 80px;

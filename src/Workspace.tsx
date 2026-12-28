@@ -26,8 +26,10 @@ import {
 } from './workflow'
 import { issueId, repoName, type Note } from './model'
 import type { Issue } from './types'
+import type { ActiveSession } from './cloudSync'
 
 type WorkspaceProps = {
+  cleanupSession?: ActiveSession
   issue: Issue
   refresh: () => void
   onStatus: StatusListener
@@ -104,7 +106,7 @@ export function Workspace(props: WorkspaceProps) {
       {step === 1 && <Investigation {...common} />}
       {step === 2 && <Changes {...common} />}
       {step === 3 && <Verification {...common} />}
-      {step === 4 && <PullRequest {...common} />}
+      {step === 4 && <PullRequest {...common} cleanupSession={props.cleanupSession} />}
       <div className="flow-footer">
         {step > 0 && (
           <button className="back" onClick={() => go((step - 1) as Stage)}>
