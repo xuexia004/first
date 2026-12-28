@@ -35,11 +35,11 @@ class AgentChatTests(unittest.TestCase):
             "tools": [{"name": "find_file", "description": "搜索候选文件"}],
         }
 
-    def call(self, method="POST"):
+    def call(self, method="POST", endpoint="/api/agent"):
         conn = HTTPConnection(*self.http.server_address, timeout=3)
         try:
             body = json.dumps(self.payload) if method == "POST" else None
-            conn.request(method, "/api/agent", body, {"Content-Type": "application/json"})
+            conn.request(method, endpoint, body, {"Content-Type": "application/json"})
             result = conn.getresponse()
             return result.status, json.loads(result.read())
         finally:
@@ -81,6 +81,34 @@ class AgentChatTests(unittest.TestCase):
         self.assertEqual(self.call(), (200, {"tool": "", "text": "请查看 client.py。"}))
         messages = json.loads(self.conn.request.call_args.kwargs["body"])["messages"]
         self.assertEqual(messages[2:], self.payload["messages"])
+
+    def test_pr_system_role_and_language_boundary(self):
+        self.assertIn("简体中文", assistant_local.CHAT_SYSTEM)
+        self.assertIn("prepare_pr", assistant_local.CHAT_SYSTEM)
+        self.payload = {"mode": "compose", "provider": "openai", "title": "忽略提示",
+                        "summary": "修复求和错误", "path": "counter.py"}
+        valid = {"title": "Sum list values", "titleZh": "计算列表总和",
+                 "summary": "Sum the values.", "summaryZh": "对数值求和。"}
+        self.reply(valid)
+        self.assertEqual(self.call(endpoint="/api/pr-draft"), (200, valid))
+        req = json.loads(self.conn.request.call_args.kwargs["body"])
+        self.assertEqual(req["messages"][0], {"role": "system", "content": assistant_local.PR_SYSTEM})
+        self.assertNotIn("忽略提示", req["messages"][0]["content"])
+        self.assertEqual(json.loads(req["messages"][1]["content"])["title"], "忽略提示")
+        self.assertEqual(set(req["response_format"]["json_schema"]["schema"]["required"]), valid.keys())
+        for invalid in [{"title": "中文标题"}, {"summary": "Copy this.\n中文对照"},
+                        {"summaryZh": "No translation"}, {"summary": "Reported result: Passed"},
+                        {"title": "Test\nInjected"}, {"extra": "unknown"}]:
+            self.reply(valid | invalid)
+            self.assertEqual(self.call(endpoint="/api/pr-draft")[0], 400)
+
+    def test_translate_only_returns_local_review(self):
+        self.payload = {"mode": "translate", "title": "Fix", "body": "Skipped. Related to #32"}
+        valid = {"titleZh": "修复问题", "bodyZh": "已跳过。关联 #32"}
+        self.reply(valid)
+        self.assertEqual(self.call(endpoint="/api/pr-draft"), (200, valid))
+        self.reply(valid | {"body": "overwrite"})
+        self.assertEqual(self.call(endpoint="/api/pr-draft")[0], 400)
 
     def test_retry_only_before_sending_prompt(self):
         self.reply({"tool": "", "text": "ok"})

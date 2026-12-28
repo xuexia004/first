@@ -4,6 +4,7 @@ import { changeTracking, evidenceNotice, generatePR, prReminder, states, type St
 import { reviewDraft } from './prDraft'
 import { Select } from './SelectMenu'
 import { ForkCleanup } from './ForkCleanup'
+import { PRChinese } from './PRChinese'
 import { issueId } from './model'
 import type { ActiveSession } from './cloudSync'
 
@@ -65,7 +66,8 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
   const { body, refreshed, conflict, inconsistent } = reviewDraft(work, generated)
   const previousBody = conflict ? pr.body : pr.previousBody
   const notice = evidenceNotice(issue, work)
-  const reviewBlocked = props.stale || !!notice || conflict || inconsistent
+  const needsEnglish = generated.needsEnglish && body === generated.body
+  const reviewBlocked = props.stale || !!notice || conflict || inconsistent || needsEnglish
   const reminder = !notice && prReminder(issue)
   const fork = pr.fork?.trim() ?? ''
   const head = pr.head ?? `contrib/issue-${issue.number}`
@@ -231,6 +233,9 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
               复制正文
             </button>
           </div>
+          {needsEnglish && !conflict && (
+            <p className="pr-alert">中文修改摘要尚未写入英文稿。请生成中英草稿，或手动补充英文说明。</p>
+          )}
           {conflict ? (
             <div role="alert">
               <p className="pr-alert">
@@ -238,7 +243,7 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
               </p>
               <button
                 className="btn"
-                onClick={() => save({ previousBody, body: undefined, bodyBasis: undefined })}
+                onClick={() => save({ previousBody, body: undefined, bodyBasis: undefined, localReview: undefined })}
               >
                 采用最新草稿并保留旧稿
               </button>
@@ -292,6 +297,7 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
                       title: undefined,
                       body: undefined,
                       bodyBasis: undefined,
+                      localReview: undefined,
                       previousBody: pr.body ?? pr.previousBody,
                     })
                   }}
@@ -311,6 +317,8 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
               </>
             )}
           </div>
+          <PRChinese issue={issue} work={work} title={title} body={body}
+            blocked={!!props.stale || !!notice || conflict || inconsistent} save={save} />
         </div>
       </section>
 

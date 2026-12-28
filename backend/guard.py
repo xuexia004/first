@@ -53,7 +53,7 @@ def budget(path):
         return "read", 90
     if path.startswith("/api/auth/") or path == "/api/logout":
         return "auth", 24
-    if path in ("/api/agent", "/api/assistant"):
+    if path in ("/api/agent", "/api/assistant", "/api/pr-draft"):
         return "model", 24
     if path == "/api/lab":
         return "lab", 48

@@ -25,7 +25,8 @@ REPOSITORY = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?/[a-zA-Z0
 SCAN_SLOT = threading.BoundedSemaphore(1)
 READ_SLOTS = threading.BoundedSemaphore(4)
 MODEL_SLOT = threading.BoundedSemaphore(1)
-POST_SLOTS = {"/api/lab": threading.BoundedSemaphore(1), "/api/assistant": MODEL_SLOT, "/api/agent": MODEL_SLOT}
+POST_SLOTS = {"/api/lab": threading.BoundedSemaphore(1), "/api/assistant": MODEL_SLOT,
+              "/api/agent": MODEL_SLOT, "/api/pr-draft": MODEL_SLOT}
 BODY_LIMIT = 300 * 1024
 ISSUE_LIMIT = 15
 
@@ -282,6 +283,9 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "/api/agent":
                 from assistant_local import chat
                 result = chat(payload)
+            elif route == "/api/pr-draft":
+                from assistant_local import pr_draft
+                result = pr_draft(payload)
             else:
                 from assistant_local import propose
                 result = propose(payload)
@@ -309,7 +313,7 @@ class Handler(BaseHTTPRequestHandler):
         if request.path == "/api/session":
             self.send_json(200, {"configured": False, "user": None})
             return
-        if request.path in ("/api/lab", "/api/agent"):
+        if request.path in ("/api/lab", "/api/agent", "/api/pr-draft"):
             self.send_json(405, {"error": "仅支持 POST 请求。"})
             return
         if request.path == "/api/assistant":

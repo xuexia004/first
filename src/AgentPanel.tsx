@@ -487,10 +487,15 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
             在 GitHub 查看第 {source.line} 行 ↗
           </a>
         )}
+        {preview?.chinese && <p className="pi-note">GitHub 英文稿</p>}
         {preview?.text && (
           <pre className={'pi-preview' + (wide ? ' pi-expanded' : '')}>{preview.text}</pre>
         )}
-        {preview?.text && preview.text.length > 440 && (
+        {preview?.chinese && <>
+          <p className="pi-note">中文对照 · 仅本机</p>
+          <pre lang="zh-CN" className={'pi-preview' + (wide ? ' pi-expanded' : '')}>{preview.chinese}</pre>
+        </>}
+        {preview?.text && (preview.text.length > 440 || preview.chinese) && (
           <button className="text-btn" onClick={() => setWide((v) => !v)}>
             {wide ? '收起预览' : '展开预览'}
           </button>

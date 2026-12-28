@@ -135,7 +135,12 @@ export function projectNote(note?: Note): Note | null {
 function privateWork(work: Work) {
   const { step, touched, summary, pr, via, archived, startedAt, evidenceAlert, ...privateFields } = work
   const previousBody = pr?.previousBody ?? (pr?.bodyBasis ? undefined : pr?.body)
-  return previousBody === undefined ? privateFields : { ...privateFields, pr: { previousBody } }
+  const localReview = pr?.localReview
+  if (previousBody === undefined && !localReview) return privateFields
+  return { ...privateFields, pr: {
+    ...(previousBody !== undefined && { previousBody }),
+    ...(localReview && { localReview }),
+  } }
 }
 
 // Keep local evidence attached to the local workspace. In particular, another

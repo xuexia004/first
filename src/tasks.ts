@@ -7,6 +7,7 @@ import { searchIssues, issueQuery, personalQuery, type SearchResult } from './se
 import {
   api,
   changeTracking,
+  composePR,
   evidenceNotice,
   generatePR,
   prReminder,
@@ -35,6 +36,7 @@ export type Preview = {
   label: string
   confirmMessage?: string
   text?: string
+  chinese?: string
   change: Partial<Note>
 }
 export type Findings = {
@@ -419,21 +421,24 @@ export function contributionTools(
       )
     },
   )
-  tool('prepare_pr', '整理 PR 与待办', '汇总修改与验证，预览 PR 草稿并列出缺口。', async () => {
-    const i = issue(),
-      pr = generatePR(i, work)
+  tool('prepare_pr', '准备 PR 草稿', '根据修改摘要生成 GitHub 英文稿和本地中文对照，列出缺口。', async (signal) => {
+    const i = issue()
     if (work.evidenceAlert) {
       findings.next = 0
       return evidenceNotice(i, work)
     }
     const done = progress(work, note?.verified ?? [], i)
     const todo = stages.slice(0, 4).filter((_, k) => !done[k])
+    const draft = provider && work.summary?.trim() ? await composePR(i, work, provider, signal) : undefined
+    const pr = draft ?? generatePR(i, work)
+    const review = draft?.localReview
     findings.preview = {
       label:
         work.pr?.body !== undefined || work.pr?.title !== undefined
           ? '替换本地 PR 草稿'
           : '查看 PR 草稿',
       text: pr.title + '\n\n' + pr.body,
+      chinese: review && review.titleZh + '\n\n' + review.bodyZh,
       change: {
         work: {
           step: 4,
@@ -442,6 +447,8 @@ export function contributionTools(
             title: undefined,
             body: undefined,
             bodyBasis: undefined,
+            localReview: undefined,
+            ...draft,
             previousBody: work.pr?.body ?? work.pr?.previousBody,
           },
         },
@@ -451,7 +458,9 @@ export function contributionTools(
       ? '提交准备尚缺 · ' + todo.join('、')
       : '请审阅变更、测试记录和目标分支。' +
           (work.outcome === 'skip' ? '测试已跳过，请在正文补充可公开的原因。' : '')
-    return prReminder(i) + advice
+    const result = review ? '已生成英文 PR 草稿和本地中文对照。' :
+      !work.summary?.trim() ? '请先补充修改摘要，当前仅展示模板。' : ''
+    return [result, prReminder(i), advice].filter(Boolean).join('\n')
   })
   tool('track_pr', '读取 PR 状态', '读取关联 PR 的状态和评论数量。', async (signal) => {
     const i = issue()

@@ -92,6 +92,7 @@ async def payload(request, path):
         raise ScanError(400, "请求正文必须是 JSON 对象。")
     allowed = {
         "/api/agent": {"messages", "context", "tools", "provider"},
+        "/api/pr-draft": {"mode", "title", "summary", "path", "body", "provider"},
         "/api/assistant": {"title", "description", "path", "original", "provider"},
         "/api/lab": ({"action", "title", "number"} if data.get("action") == "example"
                      else {"action", "path", "original", "edited", "example"}),
@@ -143,10 +144,12 @@ def create_app(local_dir=None):
 
     @app.post("/api/lab")
     @app.post("/api/agent")
+    @app.post("/api/pr-draft")
     @app.post("/api/assistant")
     async def execute(request: Request):
         path = request.scope["route"].path
         action = {"/api/agent": assistant_local.chat, "/api/assistant": assistant_local.propose,
+                  "/api/pr-draft": assistant_local.pr_draft,
                   "/api/lab": lab.run_lab}[path]
         with capacity(server.POST_SLOTS[path]):
             data = await payload(request, path)

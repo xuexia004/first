@@ -2,7 +2,7 @@ import type { Issue } from './types'
 import type { Note } from './model'
 import type { Thread } from './discovery'
 import { draftText, prStatus } from './recommend'
-import { generatePR, reviewDraft, type DraftBasis } from './prDraft'
+import { generatePR, reviewDraft, bilingualDraft, type BilingualCopy, type ChineseReview, type DraftBasis } from './prDraft'
 export { generatePR } from './prDraft'
 
 export type Stage = 0 | 1 | 2 | 3 | 4
@@ -206,6 +206,7 @@ export type Tracked = {
 }
 
 export type PRWork = {
+  localReview?: ChineseReview
   title?: string
   body?: string
   bodyBasis?: DraftBasis
@@ -215,6 +216,13 @@ export type PRWork = {
   tracked?: Tracked
   memo?: string
   memoHistory?: { number: number; memo: string }[]
+}
+
+export async function composePR(issue: Issue, work: Work, provider: string, signal: AbortSignal) {
+  const copy = await api<BilingualCopy>('pr-draft', {
+    mode: 'compose', provider, title: issue.title, summary: work.summary, path: work.path,
+  }, AbortSignal.any([signal, AbortSignal.timeout(88000)]))
+  return bilingualDraft(issue, work, copy)
 }
 
 // Store notes against their PR when switching or unlinking. An unbound

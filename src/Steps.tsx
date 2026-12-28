@@ -295,7 +295,7 @@ export function Investigation({ issue, work: w, update, toast }: StepProps) {
             value={w.summary ?? ''}
             disabled={busy}
             onChange={(e) => update({ summary: e.target.value })}
-            placeholder="说明根因或缺口、影响范围和计划修改的内容。此处将写入 PR，建议使用英文。"
+            placeholder="说明根因、影响范围和修改计划。可用中文填写，Pi 会据此起草英文 PR。"
           />
         </label>
       </Panel>

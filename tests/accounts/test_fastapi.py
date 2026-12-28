@@ -60,3 +60,18 @@ class DesktopRoutes(unittest.TestCase):
             self.assertEqual(self.client.post(endpoint, json={}).status_code, 400)
         with patch("lab.run_lab", return_value={"passed": True}):
             self.assertTrue(self.client.post(endpoint, json={}).json()["passed"])
+
+    def test_pr_draft_is_bounded_and_shares_the_model_slot(self):
+        data = {"title": "Fix", "summary": "Correct a typo", "mode": "compose"}
+        endpoint = "/api/pr-draft"
+        with patch("assistant_local._completion") as generate:
+            with server.POST_SLOTS["/api/agent"]:
+                self.assertEqual(self.client.post(endpoint, json=data).status_code, 429)
+            for extra in ({"command": "secret"}, {"body": "private"}, {"summary": "a" * 4001}):
+                self.assertEqual(self.client.post(endpoint, json=data | extra).status_code, 400)
+            generate.assert_not_called()
+            generate.return_value = {"title": "Fix typo", "summary": "Fix the typo.",
+                                     "titleZh": "修正拼写", "summaryZh": "修复拼写错误。"}
+            result = self.client.post(endpoint, json=data)
+            self.assertEqual(result.json(), generate.return_value)
+            self.assertIn("no-store", result.headers["cache-control"])

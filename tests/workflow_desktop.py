@@ -5,6 +5,7 @@ Run after building with python tests/workflow_desktop.py [chromium] [dist].
 
 from pathlib import Path
 import sys
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -27,6 +28,17 @@ class Workflow(Offline):
             return route.fulfill(json=run_lab(request.post_data_json))
         if request.url == ORIGIN + "/api/assistant":
             return route.fulfill(json={"model": "Offline model"})
+        if request.url == ORIGIN + "/api/pr-draft":
+            data = request.post_data_json
+            assert "LOCAL_TEST_OUTPUT" not in str(data)
+            if data["mode"] == "compose":
+                assert set(data) == {"provider", "title", "path", "summary", "mode"}
+                assert data["summary"] == "客户端重试一次。"
+                return route.fulfill(json={"title": "Retry once", "summary": "Retry once in the client.",
+                                           "titleZh": "重试一次", "summaryZh": "只在客户端重试一次。"})
+            assert set(data) == {"provider", "title", "body", "mode"}
+            assert "One attempt only." in data["body"]
+            return route.fulfill(json={"titleZh": "重试一次", "bodyZh": "手写内容仅尝试一次。"})
         return super().__call__(route)
 
     def api(self, path, params):
@@ -95,7 +107,7 @@ def exercise(p, fixture):
     confirm_evidence()
     ask("调查相关源码")
     button("选用此文件").click()
-    p.get_by_label("调查结论与修改计划").fill("Retry once in the client.")
+    p.get_by_label("调查结论与修改计划").fill("客户端重试一次。")
     step("复现与修改")
     p.get_by_label("复现或验证命令").fill("pytest tests/test_client.py")
     p.get_by_label("修改前的现象").fill("Missing retry")
@@ -120,10 +132,31 @@ def exercise(p, fixture):
     expect(p.locator(".result")).to_contain_text("待验证")
     assert "Reported result: Passed" not in export()
     button("通过").click()
+    ask("准备 PR 草稿")
+    expect(pi.locator(".pi-preview").first).to_contain_text("Retry once in the client.")
+    expect(pi.locator(".pi-preview").first).not_to_contain_text("重试")
+    expect(pi.locator(".pi-preview").last).to_contain_text("只在客户端重试一次。")
+    button("查看 PR 草稿").click()
     step("PR 与跟进")
+    translation = p.get_by_role("region", name="中文对照")
+    expect(translation).to_contain_text("只在客户端重试一次。")
+    expect(translation).to_contain_text("记录的结果为通过")
+    p.reload()
+    expect(translation).to_contain_text("只在客户端重试一次。")
+    body = p.get_by_label("说明与验证记录")
+    edited = body.input_value() + "\n\nOne attempt only."
+    body.fill(edited)
+    expect(translation).not_to_contain_text("只在客户端重试一次。")
+    button("更新中文对照").click()
+    expect(translation).to_contain_text("手写内容仅尝试一次。")
+    expect(body).to_have_value(edited)
+    assert "手写内容仅尝试一次。" not in export()
     p.get_by_label("Fork 用户名").fill("fixture")
     approval.check()
     expect(p.locator("a.wide")).to_have_attribute("target", "_blank")
+    params = parse_qs(urlsplit(p.locator("a.wide").get_attribute("href")).query)
+    assert params["title"] == ["Retry once"] and params["body"] == [edited]
+    assert "重试" not in str(params) and "手写内容" not in str(params)
     draft_status = p.locator(".pr-editor .pr-heading > span")
     expect(draft_status).to_have_text("未关联 PR")
     p.get_by_label("PR 链接或编号").fill("72")

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { generatePR, reviewDraft } from '../src/prDraft.ts'
+import { bilingualDraft, currentReview, generatePR, reviewDraft } from '../src/prDraft.ts'
 import type { Issue } from '../src/types.ts'
 import type { Work } from '../src/workflow.ts'
 
@@ -58,4 +58,52 @@ test('legacy logs and rewritten sections are held for private recovery, even on 
 test('an additional contradictory status line blocks the reviewed draft', () => {
   const pr = { ...edited, body: edited.body + '\nReported result: skipped' }
   assert.equal(reviewDraft({ ...run, pr }, generated).inconsistent, true)
+})
+
+const copy = {
+  title: 'Sum the values', summary: 'Use sum instead of len.',
+  titleZh: '计算数值总和', summaryZh: '使用 sum 替代 len。',
+}
+
+test('English and Chinese use the same structured evidence without private output or Chinese notes', () => {
+  const task = { ...issue, title: '修复求和' }
+  const work = { ...run, path: 'counter.py', summary: '对计数器求和' }
+  const fallback = generatePR(task, work)
+  assert.equal(fallback.needsEnglish, true)
+  assert.doesNotMatch(fallback.title + fallback.body, /\p{Script=Han}/u)
+  const pr = bilingualDraft(task, work, copy)
+  assert.doesNotMatch(pr.title + pr.body, /\p{Script=Han}/u)
+  assert.equal(pr.localReview.titleZh, copy.titleZh)
+  assert.ok(pr.localReview.bodyZh.includes(copy.summaryZh))
+  assert.ok(pr.localReview.bodyZh.includes('修改前退出码 1'))
+  assert.ok(pr.localReview.bodyZh.includes('修改后退出码 0'))
+  assert.ok(pr.body.includes('Before: Exit 1'))
+  assert.ok(pr.body.includes('After: Exit 0'))
+  for (const text of [pr.body, pr.localReview.bodyZh]) {
+    assert.match(text, /counter\.py/)
+    assert.match(text, /#32/)
+    assert.ok(!text.includes(marker))
+  }
+  assert.equal(currentReview(pr.localReview, pr.title, pr.body), pr.localReview)
+  assert.equal(currentReview(pr.localReview, pr.title + '!', pr.body), undefined)
+  assert.equal(currentReview(pr.localReview, pr.title, pr.body + '!'), undefined)
+})
+
+test('changing evidence invalidates the translation and keeps the English AI summary', () => {
+  const pr = bilingualDraft(issue, run, copy)
+  const changed: Work = { ...run, pr, outcome: 'skip', origin: 'manual', runVersion: 2 }
+  const next = reviewDraft(changed, generatePR(issue, changed))
+  assert.ok(next.refreshed && !next.conflict)
+  assert.ok(next.body.includes(copy.summary))
+  assert.match(next.body, /Reported result: Skipped/)
+  assert.equal(currentReview(pr.localReview, pr.title, next.body), undefined)
+  const newPlan = { ...changed, summary: 'Different scope' }
+  assert.equal(reviewDraft(newPlan, generatePR(issue, newPlan)).conflict, true)
+})
+
+test('a changed Chinese plan cannot be rebased into an older public draft', () => {
+  const original = { ...run, pr: edited, summary: '新的中文修改计划' }
+  const next = reviewDraft(original, generatePR(issue, original))
+  assert.equal(next.conflict, true)
+  assert.doesNotMatch(next.body, /新的中文修改计划/)
 })
