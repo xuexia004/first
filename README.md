@@ -4,13 +4,46 @@ ContribLens 是支持桌面和移动浏览器的开源贡献工作台。你可�
 
 [v0.5.0 修复清单与验收结果](docs/launch-0.5.0.md) · [上一版性能基线](docs/launch-0.4.1.md)
 
+## 在 Edge 中验收完整流程
+
+仓库内置 [ContribLens 贡献流程验收 Skill](.agents/skills/contriblens-edge/SKILL.md)。在 Codex 中使用 `$contriblens-edge`，可以从演示任务开始，复核真实 Issue、导出补丁并验证 PR 草稿。
+
+在已启动的完整版中打开 [演示任务列表](http://127.0.0.1:3000/?demo=1) 可使用已配置的模型演练 #218。演示文件和合并状态均为样例。真实任务需要单独下载补丁，在相同提交上验证。页面上的 4/4 表示准备完成，发布状态请以 GitHub 上的 PR 为准。
+
 ## 直接体验演示
 
 双击下载包中的 `showcase/index.html`，或在演示站点中点「演示指南 → 体验 #218」。Pi 可以预览修改建议、生成差异和检查文档。核对三项证据后，确认 PR 草稿并模拟合并。演示版只用虚构样例，所有操作都在浏览器内完成，不调用 GitHub、模型或后端。进度只存储在当前浏览器，换电脑或修改本地文件路径可能无法恢复。在手机上，点选一条 Issue 即可原位展开详情并进入工作区。
 
 要搜索真实仓库，请按下面的方式启动完整版。两个版本使用不同的存储键，演示版不会读取完整版的工作记录。
 
-## 启动完整版
+## Windows 本机运行和数据恢复
+
+在项目根目录准备 Python 3.13、Node.js 22.19+，首次执行以下命令。
+
+~~~powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+npm.cmd ci
+npm.cmd run build
+.\start-local.cmd
+~~~
+
+以后双击 `start-local.cmd` 即可，更新前端代码后重新运行 `npm.cmd run build`。服务只监听 <http://127.0.0.1:3000>。直接启动也可使用 `python -m backend.app --host 127.0.0.1 --port 3000`，请使用装好依赖的 Python 环境。
+
+- 在「个人空间 → 账户与同步 → 注册」创建本地账号。用户名支持中文，密码至少 10 个字符。游客和不同账号的工作区相互独立，已有游客内容仍可在退出后查看。
+- 未配置 PostgreSQL 和 GitHub App 安装目录时，回环地址上的本机服务会自动创建 `%LOCALAPPDATA%\ContribLens\workspace.sqlite3`。重启会复用账号、资料、推荐偏好、收藏、核对进度、草稿、任务活跃日期和 PR 跟进记录。可用 `--data-dir` 指定固定目录，保持每次启动的路径一致。备份或迁移前先停止服务，复制整个数据目录并妥善保管，目录内含会话信息。
+- Pi 对话默认只保存在浏览器，勾选「在此设备同步 Pi 对话」后，新对话随账号保存。新浏览器也要开启此选项。源码、补丁和测试日志保存在原浏览器的 IndexedDB，清理站点数据前请先导出记录并另存修改文件。
+- 同一台电脑可以使用 GitHub OAuth App。回调地址填 `http://127.0.0.1:3000/api/auth/github/callback`，为后端设置 `GITHUB_CLIENT_ID` 和 `GITHUB_CLIENT_SECRET` 后重启。本地账号与 GitHub 身份分别保存。
+
+## 发现与检索
+
+首页「Issue 热度」按照推荐列表中真实 Issue 的最后更新时间计数，格子随样本时间跨度调整。「我的足迹」统计近 24 周有本地记录的任务，每个任务每天只计一次，忽略演示数据。看板可以收起。
+
+「开源动态」读取开源中国和 GitHub Changelog，「AI 资讯」读取量子位、OpenAI 和 Hugging Face。服务端每个来源缓存 15 分钟，本机模式将缓存写入数据目录。来源不可用时标记延迟或离线，保留已获取的内容。点击标题查看原文，「更多」可按来源筛选。
+
+「搜索仓库」支持关键词、组织限定符、语言、主题和最低星数，可按相关度、星数、最近更新或 Fork 数排序。可从结果进入该仓库的公开 Issue 列表或扫描仓库。GitHub 会对未授权的公共搜索限制频率。
+
+## 使用 Docker Compose 启动完整版
 
 ### 用 Docker Compose 运行
 
@@ -49,7 +82,7 @@ docker compose -f compose.yaml -f deploy/compose.https.yaml up -d --build --wait
 
 需要完整的账号与同步功能时，使用上面的 Docker Compose 方式。只需演示真实 GitHub 只读功能时，也可在已构建的项目根目录运行 `python3 scripts/stage_public.py ../contriblens-guest`，将前端和 Python 函数导出到仓库外的新目录。脚本只复制列出的运行文件，不上传或发布。不要在输出目录内存放凭据或数据库备份。
 
-该目录带有 Vercel 配置，入口为 `api/index.py`。生产域名可用 `APP_ORIGIN` 指定，否则读取平台的部署域名。此入口禁用数据库登录、GitHub App 注册、统计报表和本机模型，所有进度保存在当前浏览器。公开服务仍受 GitHub API 配额和托管平台超时限制。
+该目录带有 Vercel 配置，入口为 `api/index.py`。生产域名可用 `APP_ORIGIN` 指定，否则读取平台的部署域名。此入口禁用数据库登录、GitHub App 注册、统计报表和模型 API，所有进度保存在当前浏览器。公开服务仍受 GitHub API 配额和托管平台超时限制。
 
 ### 访问统计
 
@@ -90,10 +123,10 @@ docker compose -f compose.yaml -f deploy/compose.personal.yaml up -d --build --w
 | 数据 | 游客 | 登录后 |
 | --- | --- | --- |
 | 个人资料、偏好、收藏、公开 Issue 快照、任务来源及归档状态、核对进度、英文草稿、调查摘要、PR 草稿和跟进 | 此浏览器 | 按 GitHub 账号同步 |
-| Pi 问答 | 此浏览器 | 每台设备默认关闭。开启后进入独立云端会话，每个上下文最多 10 轮问答，不迁移原有本机对话 |
+| Pi 问答 | 此浏览器 | 每台设备默认关闭。开启后进入独立云端会话，最多保留最近 10 轮问答，不迁移原有本机对话 |
 | 最近搜索、源码副本、补丁、运行命令、原始输出、验证详情、旧版未分离的 PR 正文 | 此浏览器 | 不加入账号同步，换设备后重新载入并验证 |
 
-登录不会上传游客记录。关闭 Pi 同步会恢复本机对话，已有云端对话仍保留。若要删除某条云端会话，在开启同步时进入对应 Issue，点击「清空当前对话」并等待同步完成。不要将私有信息写入问答或手填的同步字段。源码检查和模型请求的处理范围另见下方。
+登录不会上传游客记录。关闭 Pi 同步会恢复本机对话，已有云端对话仍保留。若要删除某条云端会话，在开启同步时点击「清空当前对话」并等待同步完成。不要将私有信息写入问答或手填的同步字段。源码检查和模型请求的处理范围另见下方。
 
 编辑会先在本机保存。在线时自动同步，窗口可见时约每 8 秒检查更新，网络恢复或切回页面会重试。离线期间已打开的工作区可以继续编辑，重新打开时需要联网确认登录身份。两端同时修改同一任务时可下载两个版本并选择其一。偏好和 Pi 对话的冲突在「账户与同步」里处理。单条同步请求上限 512 KiB，单账号上限 4,096 个键及 32 MiB 内容。删除后保留空值和版本号，防止旧设备重新写回已删除的内容。
 
@@ -134,7 +167,7 @@ Vite 将 `/api` 代理到本机 FastAPI。若启用账号，启动前在进程�
 
 ## Pi 助手
 
-Pi 助手在桌面使用侧栏，在手机使用全屏对话框。打开时按需加载开源 [Pi Agent Core](https://github.com/earendil-works/pi/tree/v1.12.0/packages/agent)（MIT，`@earendil-works/pi-agent-core@1.12.0`）。在「演示练习」中选中 #218，打开「Pi 助手」，点「演练修复与验证」。Pi 会读取证据、定位演示文件、准备修改、生成差异并对比检查。点击「采纳补丁并查看验证」后才写入当前浏览器。此时完成 3 项准备，你仍需人工核对三处证据。
+Pi 助手在桌面使用侧栏，在手机使用全屏对话框。打开时按需加载开源 [Pi Agent Core](https://github.com/earendil-works/pi/tree/v1.12.0/packages/agent)（MIT，`@earendil-works/pi-agent-core@1.12.0`）。在「演示练习」中选中 #218，打开「Pi 助手」，选择已配置的模型，输入「请先核对 Issue，再定位示例文件，最后生成并检查演示补丁」。Pi 会读取证据、定位演示文件、准备修改、生成差异并对比检查。点击「采纳补丁并查看验证」后才写入当前浏览器。此时完成 3 项准备，你仍需人工核对三处证据。
 
 | 你可以输入 | 操作 |
 | --- | --- |
@@ -142,15 +175,14 @@ Pi 助手在桌面使用侧栏，在手机使用全屏对话框。打开时按�
 | 分析当前 Issue | 汇总证据、分工和下一步 |
 | 起草英文留言 | 预览并选择是否保存到草稿箱 |
 | 调查相关源码 | 读取候选文件与贡献指南片段，定位源码行，供你选择目标 |
-| 生成修改建议 | 演示使用样例，真实仓库需先选定文件并启用本机模型 |
+| 生成修改建议 | 演示使用样例，真实仓库需先选定文件并启用模型 API |
 | 检查当前补丁 | 生成差异、静态检查，列出已有回归记录或提示运行测试 |
 | 下一步做什么 | 根据实际进度查找最先缺少的准备工作 |
 | 准备 PR 草稿 | 检查提交前缺口，预览英文草稿 |
 | 跟进 PR #123 | 获取当前仓库对应 PR 的真实状态与评论数量，演示使用本地模拟数据 |
 
-- **快捷任务**用规则匹配常见指令，交给 Pi 执行受限工具。无需 API 密钥或大模型。快捷按钮始终执行指定操作。
-- **本机模型**用于自由问答和选择工具。按照下方 Ollama 说明配置后，在侧栏输入框左下角切换。Pi 只接受已注册的工具名，参数来自当前页面和用户输入。任务可停止。模型没有终端、任意网络请求或 GitHub 写入权限。
-- 每条 Issue 分开保留最近 10 轮文字记录，可在侧栏顶部清空。候选改动只保留在当前会话中。切换 Issue 或关闭侧栏会放弃未采纳的建议。如果你编辑过工作区，旧建议会失效。Agent 不会替你勾选证据、确认审核、运行真实仓库的测试、发表评论或发布 PR。
+- 侧栏输入框下方可切换模型 API。Pi 只接受已注册的工具名，参数来自当前页面和用户输入。任务可停止。模型没有终端、任意网络请求或 GitHub 写入权限。
+- 切换 Issue 会更新任务上下文，保留输入、所选模型和最近 10 轮对话，- 每条 Issue 分开保留最近 10 轮文字记录，可在侧栏顶部清空。候选改动只保留在当前会话中。切换 Issue 或关闭侧栏会放弃未采纳的建议。如果你编辑过工作区，旧建议会失效。Agent 不会替你勾选证据、确认审核、运行真实仓库的测试、发表评论或发布 PR。
 
 ## 用演示 Issue #218 走完流程
 
@@ -212,15 +244,26 @@ CLI 从 `HEAD` 导出普通文件，忽略未提交修改，在两个独立的�
 | `check_patch(path, original, edited)` | 比较传入的两份文本，生成差异并静态检查 |
 | `pr(repo, number)` | 查询 PR 状态与评论数 |
 
-### 本机 Ollama
+### Gemini、OpenAI 和其他模型 API
 
-在运行 Python 服务的机器上启动 Ollama，并用 `ollama list` 确认已安装的模型。以类 Unix 终端和已构建的应用为例，将下列模型名替换成实际名称。
+本机运行时，在项目根目录创建 `.env.llm.toml`（Git 已忽略），填入需要的密钥和模型名，保存后刷新页面。密钥不要发到聊天中或放入前端。也可以使用同名后端环境变量。文件中的值优先，空密钥会关闭对应服务。使用 Compose 时，将所需变量按 `.env.example` 的格式写入 `.env`，再运行 `docker compose up -d --build --wait`。
 
-```sh
-CONTRIBLENS_OLLAMA_MODEL=qwen2.5-coder:7b python3 -m backend.app
+```toml
+GEMINI_API_KEY = ""
+GEMINI_MODEL = "gemini-helium"
+OPENAI_API_KEY = ""
+OPENAI_MODEL = "gpt-5.4-mini"
+DEEPSEEK_API_KEY = ""
+DEEPSEEK_MODEL = "deepseek-flash"
 ```
 
-请使用支持结构化 JSON 输出的本地模型。Pi 的本机模型模式会把最近对话、当前任务摘要、偏好和工具输出交给运行服务的机器上的 Ollama（`127.0.0.1:11434`）。模型可以看到搜索结果、源码片段和贡献指南节选。生成真实代码建议时，另将 Issue 标题、描述节选、路径和所选文件原文交给同一服务。原文限 24,000 字符。建议需人工采纳，再检查差异和测试结果。未配置模型时可直接编辑。
+[Gemini](https://ai.google.dev/gemini-api/docs/openai) 与 [OpenAI](https://developers.openai.com/api/docs/guides/structured-outputs) 使用各自官方的 Chat Completions 地址，需选择支持 JSON Schema 的模型。DeepSeek 和自定义服务需支持 JSON 对象输出。自定义服务单独设置 `CONTRIBLENS_LLM_BASE_URL`、`CONTRIBLENS_LLM_MODEL`、`CONTRIBLENS_LLM_API_KEY` 三个字符串。HTTPS 基址可含 `/v1`，程序自动追加 `/chat/completions`。
+
+安装依赖并构建后，运行 `python -m backend.app --port 3000`。如果已通过 `ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic` 配置 DeepSeek，可以加上 `--deepseek`，让后端仅为 DeepSeek 读取对应的 `ANTHROPIC_AUTH_TOKEN`。不需要此功能时省略该参数。
+
+「Pi 助手」和「复现与修改」可分别选择服务商。列表只表示已配置，首次发请求时才验证权限。服务异常不会自动切到另一家。API 请求可能产生费用，游客也可以使用已配置的服务，请谨慎对外开放。公开 Vercel 入口始终禁用模型。
+
+同一 Issue 在同一模型下的最近对话、当前任务摘要、偏好和工具输出会发给所选服务商，其中可能含搜索结果、源码片段和贡献指南节选。生成真实代码建议时，另将 Issue 标题、描述节选、路径和所选文件原文交给该服务。原文限 24,000 字符。请勿发送敏感信息。建议需人工采纳，再检查差异和测试结果。未配置模型时仍可手动编辑和检查。
 
 ## 数据与边界
 
@@ -234,7 +277,7 @@ CONTRIBLENS_OLLAMA_MODEL=qwen2.5-coder:7b python3 -m backend.app
 
 运行 `npm test` 执行离线测试，`npm run build` 完成类型检查和前端构建，`npm start` 启动构建后的应用。若已安装 Python Playwright 和 Chromium，可在构建后运行 `python3 tests/desktop.py`，或指定系统浏览器路径，例如 `python3 tests/desktop.py /usr/bin/chromium`。
 
-运行 `python3 tests/agent_desktop.py /usr/bin/chromium` 可检查助手的补丁审批、对话隔离、工具回合和搜索核实。此测试模拟 Ollama 与 GitHub，无需模型或网络。
+运行 `python3 tests/agent_desktop.py /usr/bin/chromium` 可检查助手的补丁审批、切换 Issue 保留对话、模型切换、工具回合和搜索核实。此测试模拟模型 API 与 GitHub，无需密钥或网络。
 
 
 ### 移动端、无障碍与加载速度

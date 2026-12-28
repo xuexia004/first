@@ -7,8 +7,8 @@ function example(number: number, title: string): Example {
     return {
       path: 'docs/client.md',
       original,
-      suggested: original + '\nThe default timeout is 30 seconds. To override it for a slow operation:\n\n```python\nclient = DemoClient(timeout=60)\n```\n',
-      command: '示例文档检查 · DemoClient 默认 30 秒及覆盖示例',
+      suggested: original + '\nThe default timeout is 30 seconds. This session read timeout limits the wait for a response.\nThe HTTP connection timeout applies only when establishing a connection.\n\nTo override the session read timeout for a slow operation:\n\n```python\nclient = DemoClient(timeout=60)\n```\n',
+      command: '示例文档检查 · 会话读取与 HTTP 连接超时、默认值及覆盖示例',
     }
   }
   const original = `# Case ${number}: ${title}\n\nDocumentation exercise only.\n`
@@ -26,14 +26,18 @@ function verify(number: number, text: string): Run {
     if (!/\bdefault timeout is 30 seconds\b/i.test(text))
       failures.push('缺少示例约定的默认值说明（default timeout is 30 seconds）')
     const override = /^client = DemoClient\(timeout=([1-9]\d*)\)\s*$/m.exec(text)
-    if (!override || override[1] === '30')
-      failures.push('缺少设置不同超时值的示例，如 client = DemoClient(timeout=60)')
+    if (!/\bsession read timeout\b[^.\n]*(?:response|read data)/i.test(text))
+      failures.push('请说明会话读取超时限制等待响应的时间')
+    if (!/\bHTTP connection timeout\b[^.\n]*(?:connect|establish)/i.test(text))
+      failures.push('请说明 HTTP 连接超时限制建立连接的时间')
+    if (!override || override[1] !== '60')
+      failures.push('请按演练目标给出 client = DemoClient(timeout=60) 示例')
   } else {
     for (const heading of ['Reproduction', 'Expected result'])
       if (!new RegExp('^## ' + heading + '\\r?\\n\\s*[^#\\s]', 'm').test(text))
         failures.push('缺少 ' + heading + ' 小节或正文')
   }
-  const success = number === 218 ? '已找到默认 30 秒的说明和覆盖示例。' : '复现步骤和预期结果两个小节均有正文。'
+  const success = number === 218 ? '已找到默认 30 秒的说明和覆盖示例，以及会话读取与 HTTP 连接超时的说明。' : '复现步骤和预期结果两个小节均有正文。'
   return { passed: !failures.length, output: '仅检查内置示例文档。\n' + (failures.join('\n') || success) }
 }
 

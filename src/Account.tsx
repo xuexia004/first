@@ -93,7 +93,12 @@ function GuestSignIn({ identity, showAccount }: { identity: Identity; showAccoun
   return (
     <div className="space-signin">
       {create && <p>在 GitHub 确认创建应用，再授权登录。仅读取公开身份，无需仓库权限。</p>}
-      <button
+      {identity.local && (
+        <button className="btn primary" onClick={showAccount}>
+          <UserRound /> 登录 / 注册
+        </button>
+      )}
+      {(!identity.local || identity.configured) && <button
         className="btn"
         disabled={busy}
         onClick={
@@ -103,7 +108,7 @@ function GuestSignIn({ identity, showAccount }: { identity: Identity; showAccoun
         <Github />
         {busy ? '正在连接 GitHub…' : create ? '创建 GitHub App' : identity.configured ? 'GitHub 登录' : '查看存储设置'}
         <ArrowUpRight size={15} />
-      </button>
+      </button>}
       {error && (
         <p className="space-warning" role="alert">
           {error}
@@ -113,10 +118,68 @@ function GuestSignIn({ identity, showAccount }: { identity: Identity; showAccoun
   )
 }
 
+function LocalLogin() {
+  const [register, change] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  return (
+    <form className="local-login" onSubmit={async (e) => {
+      e.preventDefault()
+      if (busy) return
+      const inputs = new FormData(e.currentTarget)
+      if (register && inputs.get('password') !== inputs.get('confirm')) {
+        setError('两次输入的密码不一致。')
+        return
+      }
+      setBusy(true)
+      setError('')
+      try {
+        const response = await fetch('/api/auth/local/' + (register ? 'register' : 'login'), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(18000),
+          body: JSON.stringify({ username: inputs.get('username'), password: inputs.get('password') }),
+        })
+        if (!response.ok) throw Error((await response.json()).error || '登录未完成。')
+        history.replaceState(null, '', '/#space/profile')
+        location.reload()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : '请检查本机服务。')
+        setBusy(false)
+      }
+    }}>
+      <div className="local-tabs">
+        <h3>本地账号</h3>
+        {['登录', '注册'].map((label, i) => (
+          <button type="button" key={label} disabled={busy} aria-pressed={register === !!i}
+            onClick={() => { change(!!i); setError('') }}>{label}</button>
+        ))}
+      </div>
+      <label className="space-field">
+        用户名
+        <span className="input"><input name="username" autoComplete="username" aria-label="用户名"
+          minLength={2} maxLength={32} required placeholder="中文、字母、数字、下划线或短横线" /></span>
+      </label>
+      <label className="space-field">
+        密码
+        <span className="input"><input name="password" type="password" aria-label="密码" minLength={10}
+          maxLength={128} autoComplete={(register ? 'new' : 'current') + '-password'} required placeholder="至少 10 个字符" /></span>
+      </label>
+      {register && <label className="space-field">
+        确认密码
+        <span className="input"><input name="confirm" type="password" aria-label="确认密码" required autoComplete="new-password" /></span>
+      </label>}
+      {error && <p className="space-warning" role="alert">{error}</p>}
+      <button type="submit" className="btn primary" disabled={busy}>
+        {busy ? '正在验证…' : register ? '注册并登录' : '登录本地账号'}
+      </button>
+    </form>
+  )
+}
+
 function LocalSettings({ identity }: Pick<Props, 'identity'>) {
   return (
     <>
       <h2>账户与同步</h2>
+      {identity.local && <LocalLogin />}
       <div className="space-info">
         <HardDrive size={21} />
         <div>
@@ -150,15 +213,15 @@ function LocalSettings({ identity }: Pick<Props, 'identity'>) {
             <p>可以直接搜索和调查公开 Issue。换设备、清除浏览器数据或更换站点前，请先在工作区导出记录。</p>
           </div>
         ) : (
-          <div className="space-setup">
-            <h3>此站点尚未启用 GitHub 登录</h3>
-            <p>部署者可在 GitHub 创建 OAuth App，将以下地址填入 Authorization callback URL。</p>
+          <details className="space-setup">
+            <summary>配置 GitHub 登录</summary>
+            <p>本机登录无需公网域名。在 GitHub 创建 OAuth App，将以下地址填入 Authorization callback URL。</p>
             <code>{location.origin}/api/auth/github/callback</code>
-            <p>在后端配置 PostgreSQL、APP_ORIGIN、GITHUB_CLIENT_ID 和 GITHUB_CLIENT_SECRET 后重启服务。</p>
+            <p>在后端配置 {identity.local ? '' : 'PostgreSQL、APP_ORIGIN、'}GITHUB_CLIENT_ID 和 GITHUB_CLIENT_SECRET 后重启服务。</p>
             <a href="https://github.com/settings/applications/new" target="_blank" rel="noreferrer">
               在 GitHub 创建 OAuth App <ArrowUpRight size={15} />
             </a>
-          </div>
+          </details>
         ))}
     </>
   )
@@ -220,11 +283,11 @@ function SyncSettings({
     <>
       <h2>账户与同步</h2>
       <div className="space-info">
-        <Github size={21} />
+        {session.user.id.startsWith('local-') ? <HardDrive size={21} /> : <Github size={21} />}
         <div>
-          <a href={'https://github.com/' + login} target="_blank" rel="noreferrer">
+          {session.user.id.startsWith('local-') ? <strong>本地账号 · {login}</strong> : <a href={'https://github.com/' + login} target="_blank" rel="noreferrer">
             @{login} <ArrowUpRight size={15} />
-          </a>
+          </a>}
           <p>退出后返回游客空间。此设备仍保留分账户缓存。</p>
         </div>
         <button className="text-btn" disabled={busy} onClick={signOut}>
@@ -235,7 +298,7 @@ function SyncSettings({
       <div className="space-info">
         {warning(active) ? <CloudAlert size={21} /> : <Cloud size={21} />}
         <div>
-          <h3>跨设备同步 · {labels[active]}</h3>
+          <h3>{identity.local ? '本机数据库' : '跨设备同步'} · {labels[active]}</h3>
           <p>
             资料、偏好、收藏、核对进度、草稿和 PR 跟进记录随账号同步。切换设备后需重新载入源码并运行验证。
           </p>
@@ -280,8 +343,7 @@ function SyncSettings({
         <span>
           <strong>在此设备同步 Pi 对话</strong>
           <span>
-            开启后使用独立的云端会话，每条 Issue 保留最近 10
-            轮问答。本地聊天不会上传。关闭后云端记录仍保留。请勿在问答中填写密钥或私有代码。
+            账号会话保留最近 10 轮问答。浏览器里的旧聊天不会上传，关闭后账号记录仍保留。
           </span>
         </span>
         <input
@@ -419,7 +481,7 @@ export function PersonalSpace({
               </button>
             ))}
           </div>
-          {!login && <GuestSignIn identity={identity} showAccount={() => setTab('account')} />}
+          {!login && (tab !== 'account' || !identity.local || identity.configured) && <GuestSignIn identity={identity} showAccount={() => setTab('account')} />}
         </aside>
         <div className="space-body">
           {tab === 'profile' && (

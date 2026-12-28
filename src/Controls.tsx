@@ -63,13 +63,17 @@ export function ScanDialog({
   onResult,
   current,
   demo,
+  initial,
+  find,
 }: {
   close: () => void
   onResult: (s: Scan | null) => void
   current: Scan | null
   demo: boolean
+  initial?: string
+  find: () => void
 }) {
-  const [repo, setRepo] = useState(current?.repo || '')
+  const [repo, setRepo] = useState(initial || current?.repo || '')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const request = useRef<AbortController | null>(null)
@@ -116,7 +120,7 @@ export function ScanDialog({
   }
   return (
     <Dialog title="扫描公开仓库" close={close}>
-      <p>按最近更新顺序查找最多 15 条开放的 Issue，检查负责人、关联 PR 和近期讨论。</p>
+      <p>输入仓库地址，或 <button type="button" className="text-btn" disabled={busy} onClick={find}>按关键词和语言搜索仓库</button></p>
       <form
         onSubmit={(e) => {
           e.preventDefault()

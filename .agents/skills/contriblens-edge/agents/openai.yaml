@@ -1,0 +1,4 @@
+interface:
+  display_name: "ContribLens 贡献流程验收"
+  short_description: "在 Edge 中演练贡献任务，核实 GitHub Issue、补丁和 PR 草稿"
+  default_prompt: "使用 $contriblens-edge 在 Edge 中验收 ContribLens，从演示任务开始，修复后验证真实 Issue 并输出可复查的补丁与验证记录。"

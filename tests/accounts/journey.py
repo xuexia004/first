@@ -20,23 +20,26 @@ ANSWER = (
 )
 
 
-def ollama(path, request):
-    """Test-only reply at the Ollama boundary. Require Pi's actual inspect_issue result."""
-    assert path == "/api/chat"
-    messages = request["messages"]
+def completion(payload, messages, schema):
+    """Test-only API reply. Require Pi's actual inspect_issue result."""
+    assert payload["provider"] == "openai"
     snapshot = json.loads(messages[1]["content"].split("\n", 1)[1])
     issue = json.loads(snapshot["workspace"])["issue"]
     assert issue["demo"] and issue["number"] == 218
     last = messages[-1]["content"]
-    if last == QUESTION:
-        assert "inspect_issue" in request["format"]["properties"]["tool"]["enum"]
+    if last == "演练修复与验证":
+        return {"tool": "suggest_patch", "text": ""}
+    if messages[-2]["content"] == "已调用 check_patch":
+        return {"tool": "", "text": last}
+    if last in (QUESTION, "分析当前 Issue"):
+        assert "inspect_issue" in schema["properties"]["tool"]["enum"]
         result = {"tool": "inspect_issue", "text": ""}
     else:
         assert messages[-2]["content"] == "已调用 inspect_issue"
         assert "负责人 · 暂未指派" in last and "关联 PR · 暂未发现" in last
         assert "session read timeout" in last and "HTTP connection timeout" in last
         result = {"tool": "", "text": ANSWER}
-    return {"message": {"content": json.dumps(result, ensure_ascii=False)}}
+    return result
 
 
 def button(scope, label):
@@ -49,6 +52,7 @@ def account(page):
 
 def start(page, url):
     # The OAuth redirect opens a fresh home feed. Keep these account tests offline.
+    page.route("**/api/news?*", lambda route: route.fulfill(json={"items": [], "sources": []}))
     page.route("**/api/discover**", lambda route: route.fulfill(status=503, json={"error": "offline"}))
     page.goto(url.rstrip("/") + "/?demo=1")
     expect(account(page)).to_be_visible()
@@ -107,7 +111,7 @@ def contribute(page, output):
     open_issue(page, 218)
     button(page.locator(".backbar"), "收藏 Issue").click()
     panel = pi(page)
-    panel.get_by_label("助手模式").select_option("model")
+    panel.get_by_label("助手模式").select_option("openai")
     question = panel.get_by_label("向 Pi 提问", exact=True)
     question.fill(QUESTION)
     question.press("Enter")
@@ -123,7 +127,8 @@ def contribute(page, output):
     expect(page.locator(".progress")).to_contain_text("3 / 3")
     draft(page, ALICE_DRAFT)
 
-    button(panel, "演练修复与验证").click()
+    question.fill("演练修复与验证")
+    question.press("Enter")
     expect(panel).to_contain_text("DemoClient(timeout=60)")
     expect(page.locator(".flow-footer")).to_contain_text("1 / 4")
     button(panel, "采纳补丁并查看验证").click()

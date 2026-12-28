@@ -10,3 +10,6 @@ showcase/
 !.env.example
 .venv/
 .vercel/
+workspace.sqlite3*
+github-client.dpapi
+feed-*.json

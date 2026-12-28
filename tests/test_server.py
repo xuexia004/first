@@ -163,10 +163,22 @@ class HTTPTests(unittest.TestCase):
             dist.mkdir()
             (dist / "index.html").write_text("<main>hello</main>")
             (dist.parent / "private").write_text("secret")
-            (dist / "external").symlink_to(dist.parent / "private")
+            external = "/external"
+            try:
+                (dist / "external").symlink_to(dist.parent / "private")
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 1314:
+                    raise
+                # Windows without Developer Mode can still test directory escapes.
+                import _winapi
+                shared = dist.parent / "shared"
+                shared.mkdir()
+                (shared / "private").write_text("secret")
+                _winapi.CreateJunction(str(shared), str(dist / "external"))
+                external = "/external/private"
             with patch.object(server, "DIST", dist):
                 self.assertEqual(self.request("/"), (200, b"<main>hello</main>"))
-                for path in ("/%2e%2e/private", "/external", "/missing"):
+                for path in ("/%2e%2e/private", external, "/missing"):
                     self.assertEqual(self.request(path)[0], 404)
 
 

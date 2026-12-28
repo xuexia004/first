@@ -38,19 +38,23 @@ def exercise(browser, url, output):
     headers = login(a, url, "Alice")
     open_issue(a, 218)
     local = pi(a)
-    button(local, "分析当前 Issue").click()
+    local.get_by_label("助手模式").select_option("openai")
+    local.get_by_label("向 Pi 提问").fill("分析当前 Issue")
+    local.get_by_label("向 Pi 提问").press("Enter")
     expect(local.locator(".pi-answer")).to_have_count(1)
     assert not [r for r in stored(a, url, headers) if r["kind"] == "conversation"]
     sharing(a, True)
     local = pi(a)
     expect(local.locator(".pi-answer")).to_have_count(0)
-    expect(local).to_contain_text("云端对话")
-    button(local, "演练修复与验证").click()
+    expect(local).to_contain_text("已开启同步")
+    local.get_by_label("助手模式").select_option("openai")
+    local.get_by_label("向 Pi 提问").fill("演练修复与验证")
+    local.get_by_label("向 Pi 提问").press("Enter")
     expect(local.locator(".pi-answer")).to_have_count(1)
     rows = stored(a, url, headers, wait_for="演练修复与验证")
     conversation, = [r["value"] for r in rows if r["kind"] == "conversation"]
     turn, = conversation["turns"]
-    assert set(turn) == {"q", "mode", "answer"} and turn["q"] == "演练修复与验证"
+    assert set(turn) == {"q", "mode", "answer", "context"} and turn["q"] == "演练修复与验证"
     button(local, "关闭助手").click()
     panel = space(a, "账户与同步")
     assert panel.evaluate("el => el.scrollWidth <= el.clientWidth")

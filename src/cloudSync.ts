@@ -105,7 +105,7 @@ export function projectNote(note?: Note): Note | null {
   if (!note) return null
   const { issue, work } = note
   const result: Note = {
-    ...pick(note, ['saved', 'verified', 'draft', 'via']),
+    ...pick(note, ['saved', 'verified', 'draft', 'via', 'activeDays']),
     issue: {
       ...pick(issue, ['repo', 'number', 'title', 'body', 'labels', 'updatedAt', 'comments',
         'assignees', 'url', 'language', 'summary', 'suggestion', 'demo', 'pending']),

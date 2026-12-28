@@ -148,7 +148,16 @@ class InvestigationTests(unittest.TestCase):
             self.assertEqual(self.request("/api/lab", b"{}", "text/plain")[0], 415)
             self.assertEqual(self.request("/api/lab", b"[]")[0], 400)
             self.assertEqual(self.request("/api/lab", b"{")[0], 400)
-            self.assertEqual(self.request("/api/lab", b"x" * (300 * 1024 + 1))[0], 413)
+            # Reject oversized Content-Length before reading any bytes. Sending the
+            # body races the server closing a socket with unread data on Windows.
+            client = http.client.HTTPConnection(*self.httpd.server_address, timeout=3)
+            try:
+                client.request("POST", "/api/lab", headers={
+                    "Content-Type": "application/json", "Content-Length": str(300 * 1024 + 1),
+                })
+                self.assertEqual(client.getresponse().status, 413)
+            finally:
+                client.close()
             run.assert_not_called()
             self.assertEqual(self.request("/api/lab", b'{"op":"check"}'), (200, {"ok": True}))
             run.assert_called_once_with({"op": "check"})

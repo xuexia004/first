@@ -17,14 +17,19 @@ def check(path, original, edited, **options):
 
 
 class LabTests(unittest.TestCase):
-    def test_timeout_requires_both_the_default_and_an_override(self):
+    def test_timeout_requires_distinct_scopes_default_and_override(self):
         doc = run_lab({"action": "example", "number": 218, "title": "Document client timeout defaults"})
         before, after = doc["original"], doc["suggested"]
         baseline = check(doc["path"], before, before, example=218)
         self.assertEqual(baseline["patch"], "")
         self.assertFalse(baseline["baseline"]["passed"])
         self.assertEqual(baseline["baseline"], baseline["result"])
-        for partial in [after.replace("30 seconds", "15 seconds"), after.replace("timeout=60", "timeout=30")]:
+        for partial in [
+            after.replace("30 seconds", "15 seconds"), after.replace("timeout=60", "timeout=30"),
+            after.replace("session read timeout limits", "timeout limits"),
+            after.replace("HTTP connection timeout", "timeout"),
+            after.replace("timeout=60", "timeout=45"),
+        ]:
             self.assertFalse(check(doc["path"], before, partial, example=218)["result"]["passed"])
         full = check(doc["path"], before, after, example=218)
         self.assertTrue(full["result"]["passed"])
@@ -85,7 +90,7 @@ class LabTests(unittest.TestCase):
                     report = check(path.name, before, after)
                     self.assertEqual((report["added"], report["removed"]), (1, 1))
                     path.write_bytes(before.encode())
-                    subprocess.run(["git", "apply", "-"], input=report["patch"].encode(), cwd=folder, check=True)
+                    subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "-"], input=report["patch"].encode(), cwd=folder, check=True)
                     self.assertEqual(path.read_bytes(), after.encode())
 
 
@@ -96,7 +101,7 @@ class CliTests(unittest.TestCase):
         self.repo = Path(folder.name)
         cli._git(self.repo, "init", "-q", "--template=")
         self.source = self.repo / "calc.py"
-        self.source.write_text("x = 1\n")
+        self.source.write_text("x = 1\n", newline="\n")
         (self.repo / ".env").write_text("SAMPLE=true")
         cli._git(self.repo, "add", ".")
         cli._git(self.repo, "-c", "user.name=Demo", "-c", "user.email=test@example.invalid",

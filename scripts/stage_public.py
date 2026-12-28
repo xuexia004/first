@@ -9,6 +9,7 @@ FILES = (
     "requirements.txt", "server.py", "assistant_local.py", "github_search.py", "investigation.py",
     "lab.py", "pr_evidence.py", "backend/app.py", "backend/accounts.py", "backend/analytics.py",
     "backend/discovery.py", "backend/github_setup.py", "backend/guard.py", "backend/models.py",
+    "backend/local_accounts.py", "backend/bulletins.py",
     "backend/pages.py", "backend/projection.py", "backend/site.py", "backend/sync.py",
 )
 

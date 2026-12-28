@@ -1,6 +1,7 @@
 import type { ActiveSession } from './cloudSync'
 
 export type Identity = {
+  local?: boolean
   setup?: boolean
   configured: boolean
   unavailable?: boolean
@@ -22,9 +23,9 @@ async function fetchIdentity(): Promise<Identity> {
       message: '站点访问已过期，请重新登录后重试。',
     }
   if (!response.ok) throw Error()
-  const { configured, setup, user, csrf } = await response.json()
-  if (typeof configured !== 'boolean' || (user && (!/^\d+$/.test(user.id) || !csrf))) throw Error()
-  return { configured, setup, session: user ? { user, csrf } : undefined }
+  const { configured, setup, local, user, csrf } = await response.json()
+  if (typeof configured !== 'boolean' || (user && (!/^(local-)?\d+$/.test(user.id) || !csrf))) throw Error()
+  return { configured, setup, local, session: user ? { user, csrf } : undefined }
 }
 
 export async function identity(): Promise<Identity> {
@@ -85,10 +86,10 @@ export async function identity(): Promise<Identity> {
     if (current && !lifetime.signal.aborted) document.documentElement.style.visibility = 'hidden'
     channel?.close()
   })
-  if (state.configured || state.unavailable) {
+  if (state.configured || state.local || state.unavailable) {
     if (channel) {
       channel.onmessage = () => void refresh()
-      if (state.configured) channel.postMessage('verify')
+      if (state.configured || state.local) channel.postMessage('verify')
     }
     if (state.unavailable) window.setTimeout(refresh, 15000)
     window.addEventListener('online', refresh)

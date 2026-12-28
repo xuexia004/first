@@ -18,7 +18,10 @@ test('static check for #218 fails initially and passes after the example is appl
   const report = check(file.suggested)
   assert.equal(report.baseline?.passed, false)
   assert.equal(report.result?.passed, true)
-  assert.equal(report.added, 6)
+  assert.equal(report.added, 9)
+  for (const missing of ['session read timeout limits', 'HTTP connection timeout', 'timeout=60']) {
+    assert.equal(check(file.suggested.replace(missing, 'omitted')).result?.passed, false)
+  }
   assert.equal(report.removed, 0)
   assert.ok(report.checks.every(item => item.passed))
   assert.equal(check(file.suggested.replace('timeout=60', 'timeout=30')).result?.passed, false)

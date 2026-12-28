@@ -3,7 +3,7 @@ import { putRecord, type ActiveSession, type CloudRecord, type CloudStatus } fro
 import { type Trace } from './pi'
 import { defaultSkills, localKey, useLocal } from './model'
 
-export type Turn = { q: string; answer: string; trace: Trace[]; error?: boolean; mode: string }
+export type Turn = { q: string; answer: string; trace: Trace[]; error?: boolean; mode: string; context?: string }
 type Item = CloudRecord & { dirty?: boolean; conflict?: CloudRecord; failed?: boolean }
 type Store = Record<string, Item>
 export type Profile = {
@@ -39,7 +39,7 @@ function project(item: Item): CloudRecord {
   if (kind === 'profile' && value) return { kind, key, version, value: readProfile(value) }
   if (kind !== 'conversation' || !value) return { kind, key, version, value }
   const turns = (value as { turns: Turn[] }).turns.filter(t => !t.error)
-    .map(({ q, answer, mode }) => ({ q, answer, mode }))
+    .map(({ q, answer, mode, context }) => ({ q, answer, mode, ...(context && { context }) }))
   return { kind, key, version, value: turns.length ? { turns } : null }
 }
 

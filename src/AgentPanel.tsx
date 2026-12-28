@@ -3,7 +3,6 @@ import {
   ArrowRight,
   ArrowUp,
   Check,
-  ChevronDown,
   CircleAlert,
   ClipboardList,
   Code2,
@@ -23,16 +22,18 @@ import {
 import type { Issue } from './types'
 import { Select } from './SelectMenu'
 import { issueId, localKey, repoName, score, useLocal, type Note } from './model'
-import { api, stages } from './workflow'
+import { stages } from './workflow'
 import { scoreParts } from './recommend'
 import type { SearchResult } from './search'
-import { contributionTools, guidedPlan, localPlanner, type Focus, type Findings } from './tasks'
+import { apiPlanner, contributionTools, guidedPlan, type Focus, type Findings } from './tasks'
+import { useModelProviders } from './modelProviders'
 import { runPi, type Trace } from './pi'
 
 import type { AccountData, Turn } from './accountData'
 
 type Props = {
   conversation?: ReturnType<AccountData['conversation']>
+  archive?: ReturnType<AccountData['conversation']>
   focus: Focus
   close: () => void
   open: (i: Issue, change?: Partial<Note>, via?: Note['via']) => Promise<boolean>
@@ -70,9 +71,12 @@ function suggestions({ workspace, issue, note }: Focus): Suggestion[] {
     [5, 6, 7, 0],
   ][note?.work?.step ?? 0].map((k) => tools[k])
 }
-function fingerprint(focus: Focus) {
+function fingerprint(focus: Focus, preview?: Findings['preview']) {
   const { step, touched, ...work } = focus.note?.work ?? {}
-  return JSON.stringify([focus.issue, work, focus.note?.verified, focus.note?.draft])
+  // Applying a checked diff merges only work. Evidence sign-off and the
+  // separate reply draft are neither inputs to the diff nor overwritten.
+  const patch = preview?.change.work?.check?.patch
+  return JSON.stringify([focus.issue, work, !patch && focus.note?.verified, !patch && focus.note?.draft])
 }
 function Steps({ steps }: { steps: Trace[] }) {
   if (!steps.length) return null
@@ -93,16 +97,40 @@ function Steps({ steps }: { steps: Trace[] }) {
     </div>
   )
 }
-export default function AgentPanel({ conversation, focus, open, close, showResults, onSearch, preferences }: Props) {
+// Earlier releases kept one history per Issue. Let the owner read or delete
+// those turns without copying them to the new conversation or any model.
+function ArchivedTurns({ context, archive }: { context: string; archive: Props['archive'] }) {
+  const [old, discard] = useState<Turn[]>(() => {
+    if (archive) return []
+    try {
+      const value = JSON.parse(localStorage.getItem(localKey('pi:' + context)) ?? '[]')
+      return Array.isArray(value) ? value.filter(t => typeof t?.q === 'string' && typeof t.answer === 'string') : []
+    } catch { return [] }
+  })
+  const history = archive?.turns ?? old
+  if (!history.length) return null
+  return <details className="pi-archive">
+    <summary>此 Issue 的历史对话（{history.length}）</summary>
+    {history.map((t, i) => <div key={i}><p className="pi-user">{t.q}</p><p className="pi-answer">{t.answer}</p></div>)}
+    <button className="text-btn" onClick={() => {
+      if (archive) archive.setTurns([])
+      else {
+        try { localStorage.removeItem(localKey('pi:' + context)) } catch { return }
+        discard([])
+      }
+    }}>清除此 Issue 的历史对话</button>
+  </details>
+}
+
+export default function AgentPanel({ conversation, archive, focus, open, close, showResults, onSearch, preferences }: Props) {
   const { issue, skills, note } = focus
   const context = issue ? issueId(issue) : 'overview'
-  const [local, setLocal, storageError] = useLocal<Turn[]>('pi:' + context, [])
+  const [local, setLocal, storageError] = useLocal<Turn[]>('pi:overview', [])
   const turns = conversation?.turns ?? local
   const setTurns = conversation?.setTurns ?? setLocal
-  const [current, setCurrent] = useState<{ data: Findings; base: string }>()
-  // Scope unsent text to this tab, account and task. Never include it in the
-  // conversation store or send it when the user clicks a different shortcut.
-  const draftKey = localKey('pi-input:' + context)
+  const [result, setCurrent] = useState<{ data: Findings; base: string; context: string }>()
+  const current = result?.context === context ? result : undefined
+  const draftKey = localKey('pi-input:overview')
   const [message, displayMessage] = useState(() => {
     try { return sessionStorage.getItem(draftKey) ?? '' } catch { return '' }
   })
@@ -117,9 +145,10 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
   const [applyError, setApplyError] = useState(false)
   const [busy, setBusy] = useState('')
   const [trace, setTrace] = useState<Trace[]>([])
-  const [model, setModel] = useState('')
-  const [useModel, setUseModel] = useState(false)
-  const [showInfo, setShowInfo] = useState(false)
+  const { options, error: modelError } = useModelProviders(!showcase)
+  const [preferred, setProvider] = useLocal<string>('pi-provider', '')
+  const provider = options.find(([id]) => id === preferred)?.[0] ?? options[0]?.[0]
+  const model = options.find(([id]) => id === provider)?.[1]
   const [confirm, setConfirm] = useState(false)
   const [wide, setWide] = useState(false)
   const controller = useRef<AbortController | null>(null)
@@ -129,7 +158,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
   const dismiss = useRef<HTMLButtonElement>(null)
   const [viewport] = useState(() => window.matchMedia('(max-width: 1009px)'))
   const [compact, setCompact] = useState(viewport.matches)
-  const choices = suggestions(focus)
+  const choices = showcase ? suggestions(focus) : []
   useEffect(() => {
     const resize = () => setCompact(viewport.matches)
     viewport.addEventListener('change', resize)
@@ -162,12 +191,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
     }
   }, [compact])
   useEffect(() => {
-    const ctrl = new AbortController()
-    api<{ model: string }>('assistant', undefined, ctrl.signal)
-      .then((c) => setModel(c.model))
-      .catch(() => {})
     return () => {
-      ctrl.abort()
       controller.current?.abort()
     }
   }, [])
@@ -183,38 +207,30 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
     if (!el) return
     const last = el.querySelectorAll<HTMLElement>('.pi-turn')[turns.length - 1]
     el.scrollTop = busy || confirm || !last ? el.scrollHeight : Math.max(0, last.offsetTop - 15)
-  }, [turns, busy, trace, confirm, compact])
+  }, [turns.length, busy, trace, confirm, compact])
+  useEffect(() => {
+    setCurrent(undefined)
+    setConfirm(false)
+    setApplyError(false)
+    setWide(false)
+  }, [context])
   function finish(turn: Turn) {
     setTurns((prev) => [...prev.slice(-9), turn])
   }
   async function send(q: string, quick = false) {
     const text = q.trim()
-    if (!text || busy || applying) return
+    if (!text || busy || applying || (!showcase && !model)) return
     if (!quick) setMessage('')
     setApplyError(false)
     setCurrent(undefined)
     setConfirm(false)
-    setShowInfo(false)
     setWide(false)
-    const plan = guidedPlan(text)
-    const conversational = useModel && !quick
-    const mode = conversational ? model : '快捷任务'
-    const request = { q: text, mode, trace: [] }
-    if (!conversational && !plan.length) {
-      finish({
-        ...request,
-        answer: showcase
-          ? '可以试试“分析当前 Issue”“推荐当前列表前 3 条”或“演练修复与验证”。演示版使用内置快捷任务。'
-          : '快捷模式支持搜索、推荐、分析、调查、留言、检查补丁和准备 PR。试试“帮我找 Python 新手任务”。开放式问答需要启用模型。',
-      })
-      return
-    }
-    if (!useModel && !issue?.demo && plan.includes('suggest_patch') && !plan.includes('find_source')) {
-      finish({
-        ...request,
-        answer:
-          '真实代码建议需要本机模型。你可以先手动修改，再让我检查补丁。点击下方的“快捷任务”查看模型配置。',
-      })
+    const plan = showcase ? guidedPlan(text) : []
+    const conversational = !!model && !quick
+    const mode = conversational ? model : '演示'
+    const request = { q: text, mode, trace: [], context }
+    if (showcase && !plan.length) {
+      finish({ ...request, answer: '可以试试“分析当前 Issue”或“演练修复与验证”。' })
       return
     }
     const ctrl = new AbortController()
@@ -222,16 +238,16 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
     setBusy(text)
     setTrace([])
     const data: Findings = {}
-    const base = fingerprint(focus)
     let steps: Trace[] = []
+    let incomplete = false
     try {
       const answer = await runPi({
         text,
-        tools: contributionTools(focus, text, data, useModel),
+        tools: contributionTools(focus, text, data, model ? provider : undefined),
         plan,
         signal: ctrl.signal,
         history: turns
-          .filter((t) => !t.error)
+          .filter((t) => !t.error && (t.context ?? 'overview') === context && t.mode === mode)
           .flatMap((t) => [
             { role: 'user' as const, content: t.q },
             { role: 'assistant' as const, content: t.answer.slice(0, 2600) },
@@ -254,9 +270,10 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
                     },
                   ]
                 : history
-              return localPlanner(focus)(recent, tools, signal)
+              return apiPlanner(focus, provider)(recent, tools, signal)
             }
           : undefined,
+        onIncomplete: () => { incomplete = true },
         onTrace: (t) => {
           if (!ctrl.signal.aborted) {
             steps = t
@@ -265,8 +282,14 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
         },
       })
       if (ctrl.signal.aborted) return
-      setCurrent({ data, base })
-      finish({ ...request, answer: answer || '任务已完成，请查看结果。', trace: steps })
+      // Use the immutable focus captured at send time, even after a slow response.
+      setCurrent({ data, base: fingerprint(focus, data.preview), context })
+      finish({
+        ...request,
+        answer: answer || '任务已完成，请查看结果。',
+        trace: steps,
+        ...(incomplete ? { error: true } : {}),
+      })
     } catch (e) {
       if (!ctrl.signal.aborted)
         finish({
@@ -291,7 +314,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
   }
   const { preview, ranked, next, search, source } = current?.data ?? {}
   const target = current?.data.issue
-  const stale = !!current && (!!preview || next !== undefined) && current.base !== fingerprint(focus)
+  const stale = !!current && (!!preview || next !== undefined) && current.base !== fingerprint(focus, preview)
   const nextPR = preview?.change.work?.pr
   const previousPR = note?.work?.pr
   const overwrite =
@@ -352,7 +375,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
           <Sparkles size={16} />
         </span>
         <h2>Pi 助手</h2>
-        {conversation && <small className="pi-shared">云端对话</small>}
+        {conversation && <small className="pi-shared">已开启同步</small>}
         <button
           className="icon"
           disabled={!!busy || applying}
@@ -362,7 +385,6 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
             setTurns([])
             setCurrent(undefined)
             setMessage('')
-            setShowInfo(false)
           }}
         >
           <MessageSquarePlus />
@@ -388,7 +410,8 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
         {!search && focus.workspace && <span>{stages[note?.work?.step ?? 0]}</span>}
       </div>
       <div className="pi-content" ref={scroll} aria-live="polite">
-        {!turns.length && !busy ? (
+        {issue && <ArchivedTurns key={context} context={context} archive={archive} />}
+        {showcase && !turns.length && !busy ? (
           <div className="pi-intro">
             <h3>快捷操作</h3>
             {actions(false)}
@@ -401,6 +424,8 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
         ) : (
           turns.map((t, j) => (
             <div className="pi-turn" key={j}>
+              {t.context && t.context !== 'overview' && turns[j - 1]?.context !== t.context &&
+                <div className="pi-origin">{t.context.replace(/^demo:/, '')}</div>}
               <div className="pi-user">{t.q}</div>
               <div className="pi-by">
                 <Sparkles size={15} /> Pi <span>{t.mode}</span>
@@ -411,7 +436,8 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
                 <button
                   className="text-btn"
                   disabled={!!busy || applying}
-                  onClick={() => send(t.q, t.mode === '快捷任务')}
+                  onClick={() => send(t.q)}
+                  hidden={!!t.context && t.context !== context}
                 >
                   重试
                 </button>
@@ -424,7 +450,9 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
             <div className="pi-user">{busy}</div>
             <Steps steps={trace} />
             <LoaderCircle className="pi-spin" size={16} />
-            正在处理…
+            {trace.some((step) => step.state === 'running') || !model
+              ? '正在处理…'
+              : '等待 ' + model.split(' · ')[0] + ' 响应…'}
           </div>
         )}
         {ranked?.map((i) => (
@@ -497,17 +525,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
         {storageError && <p className="pi-note">本地存储已满，当前对话可能在刷新后丢失。</p>}
       </div>
       <div className="pi-base">
-        {!!turns.length && actions(true)}
-        {showInfo && (
-          <div className="pi-info">
-            快捷任务由规则匹配，无需模型。
-            {showcase
-              ? '演示数据和所有工具均在浏览器内运行。'
-              : model
-                ? '服务端 Ollama 会读取最近对话、任务摘要和工具结果。生成代码建议时会读取所选文件。搜索词会发往 GitHub。'
-                : '搜索词会发往 GitHub。配置 CONTRIBLENS_OLLAMA_MODEL 并重启服务后可使用 Ollama。'}
-          </div>
-        )}
+        {showcase && !!turns.length && actions(true)}
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -527,24 +545,19 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
                 void send(message)
               }
             }}
-            placeholder={focus.workspace ? '例如，帮我检查补丁…' : showcase ? '例如，推荐当前列表前 3 条…' : '例如，帮我找 Python 新手任务…'}
+            placeholder={issue ? '询问当前 Issue…' : '向 Pi 提问…'}
           />
           <div className="pi-controls">
-            {model ? (
+            {options.length ? (
               <Select
                 label="助手模式"
                 disabled={!!busy || applying}
-                value={useModel ? 'model' : 'guided'}
-                onChange={(mode) => {
-                  setUseModel(mode === 'model')
-                  setShowInfo(mode === 'model')
-                }}
-                options={[['guided', '快捷任务'], ['model', model]]}
+                value={provider}
+                onChange={setProvider}
+                options={options}
               />
             ) : (
-              <button type="button" onClick={() => setShowInfo(!showInfo)}>
-                快捷任务 <ChevronDown size={13} />
-              </button>
+              !showcase && <small>{modelError || '尚未配置模型 API'}</small>
             )}
             {!showcase && (
               <button type="button" title="搜索 GitHub" aria-label="打开搜索条件" onClick={onSearch}>
@@ -556,7 +569,7 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
                 <Square size={13} fill="currentColor" />
               </button>
             ) : (
-              <button className="pi-send" disabled={!message.trim() || applying} aria-label="发送">
+              <button className="pi-send" disabled={!message.trim() || applying || (!showcase && !model)} aria-label="发送">
                 <ArrowUp size={18} />
               </button>
             )}

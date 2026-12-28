@@ -10,7 +10,7 @@ from feed_desktop import ISSUES, ORIGIN, UPDATED, Offline
 class Search(Offline):
     def api(self, path, params):
         if path == '/api/assistant':
-            return {'model': ''}
+            return {'model': 'Offline model'}
         if path == '/api/search':
             # GitHub issue search omits the language. /repository returns it for this task.
             task = {**ISSUES[0], 'language': '', 'labels': []}

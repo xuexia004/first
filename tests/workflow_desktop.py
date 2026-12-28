@@ -26,7 +26,7 @@ class Workflow(Offline):
         if request.url == ORIGIN + "/api/lab":
             return route.fulfill(json=run_lab(request.post_data_json))
         if request.url == ORIGIN + "/api/assistant":
-            return route.fulfill(json={"model": ""})
+            return route.fulfill(json={"model": "Offline model"})
         return super().__call__(route)
 
     def api(self, path, params):

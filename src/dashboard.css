@@ -1,0 +1,140 @@
+.hero .board-fold {
+  order: 5;
+  font-size: 12px;
+  margin-left: 10px;
+  color: var(--accent-dark);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.home-board {
+  container-type: inline-size;
+  margin-top: 14px;
+}
+.board-row {
+  display: grid;
+  grid-template-columns: minmax(285px, .95fr) repeat(2, minmax(0, 1.1fr));
+  padding: 16px 0;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 17px;
+}
+.board-row > section {
+  min-width: 0;
+  padding: 0 clamp(14px, 1.6cqw, 28px);
+}
+.board-row > section + section {
+  border-left: 1px solid var(--line);
+}
+.board-head, .board-head h2, .pulse-switch, .levels, .heat-caption, .board-head .text-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.board-head, .heat-caption {justify-content: space-between}
+.board-head {height: 26px; margin-bottom: 9px}
+.board-head h2, .pulse-switch button {font-size: 15px; font-weight: 700; letter-spacing: 0}
+.board-head h2 svg {width: 17px; color: var(--accent)}
+.board-head .text-btn {font-size: 12px; gap: 1px; color: var(--muted)}
+.board-head .text-btn:hover {color: var(--accent)}
+.pulse-switch {gap: 12px}
+.pulse-switch button {padding: 2px 0; color: var(--muted); font-size: 13px}
+.pulse-switch button[aria-pressed=true] {color: var(--ink); font-size: 15px}
+.pulse-switch button[aria-pressed=true]::after {content: ''; display: block; height: 2px; background: var(--accent)}
+.levels {gap: 3px; font-size: 11px; color: var(--muted)}
+.pulse i {display: block; border-radius: 2px; background: #f2ede6}
+.levels i {width: 8px; height: 8px}
+.pulse i[data-level="1"] {background: #fbd6b7}
+.pulse i[data-level="2"] {background: #f49f65}
+.pulse i[data-level="3"] {background: #dc6733}
+.pulse i[data-level="4"] {background: #a43d1b}
+.heat-cells {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  grid-template-rows: repeat(7, 10px);
+  gap: 3px;
+  margin-top: 13px;
+}
+.heat-cells i:hover {outline: 1px solid var(--accent-dark); outline-offset: 1px}
+.heat-caption {margin-top: 8px; color: var(--muted); font-size: 12px}
+.headline-list {display: grid; min-width: 0}
+.headline-list a {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+  min-height: 39px;
+  font-size: 14px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.headline-list a + a {border-top: 1px solid #f3eee8}
+.headline-list a:hover span, .repo-hits a:hover {color: var(--accent-dark); text-decoration: underline}
+.headline-list span {white-space: nowrap; text-overflow: ellipsis; overflow: hidden}
+.headline-list small {font-size: 11px; color: var(--muted); white-space: nowrap}
+.headline-list svg {display: none}
+.bulletin > p {font-size: 13px; padding-top: 20px; color: var(--muted)}
+dialog:has(.repo-browser), dialog:has(.news-browser) {width: min(780px, 94vw)}
+.news-browser .headline-list, .repo-hits {overflow-y: auto; max-height: 52dvh; overscroll-behavior: contain}
+.news-browser .headline-list a {grid-template-columns: minmax(0,1fr) auto auto; padding: 13px 4px}
+.news-browser .headline-list a span {white-space: normal}
+.news-browser .headline-list svg {display: block; color: var(--accent)}
+.news-browser .chips button[aria-pressed=true] {color: var(--accent-dark); border-color: var(--accent); background: var(--light)}
+.repo-query, .repo-hits article, .repo-hits small, .repo-summary, .repo-hits a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.repo-query {margin: 18px 0 10px}
+.repo-browser .chips {margin-top: 12px}
+.repo-query .input {flex: 1; min-width: 0}
+.repo-filters {display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 9px}
+.repo-browser .repo-filters > * {min-width: 0; width: 100%; margin: 0; height: 43px}
+.repo-summary {font-size: 13px; margin: 16px 0 4px; color: var(--muted)}
+.repo-summary span {margin-right: auto}
+.repo-summary button:not(:disabled) {color: var(--accent-dark)}
+.repo-hits article {padding: 16px 5px; border-top: 1px solid var(--line); justify-content: space-between}
+.repo-hits article > div:first-child {min-width: 0; overflow-wrap: anywhere}
+.repo-hits article > div:last-child {display: grid; justify-items: center; gap: 9px; flex: none}
+.repo-hits a {color: var(--ink); font-weight: 700; font-size: 16px; gap: 4px}
+.repo-hits a svg {flex: none; color: var(--accent)}
+.repo-hits article p {margin: 5px 0; font-size: 13px; color: #584f47}
+.repo-hits small {flex-wrap: wrap; font-size: 12px; gap: 5px; color: var(--muted)}
+.repo-hits small svg, .repo-hits small span {margin-left: 6px}
+.repo-hits .btn, .repo-hits .text-btn {font-size: 13px}
+.repo-hits .btn {height: 34px; padding: 0 12px}
+@container (max-width: 990px) {
+  .board-row {grid-template-columns: 29% repeat(2,minmax(0,1fr))}
+  .levels {display:none}
+  .heat-cells {gap: 2px; grid-template-rows: repeat(7, 11px)}
+  .heat-caption span:last-child {display: none}
+  .bulletin > .headline-list a {font-size: 13px; column-gap: 6px}
+  .bulletin > .headline-list small {font-size: 11px}
+}
+@container (max-width: 760px) {
+  .board-row {grid-template-columns: repeat(2, minmax(0,1fr)); padding: 12px 0}
+  .board-row .pulse {grid-column: 1 / -1; margin-bottom: 12px; border-bottom: 1px solid var(--line); padding-bottom: 12px}
+  .board-row .pulse + section {border: none}
+  .heat-cells {gap: 3px; margin-top: 6px; grid-template-rows: repeat(7,8px)}
+  .heat-caption span:last-child, .levels {display:flex}
+  .bulletin > .headline-list a {grid-template-columns: minmax(0,1fr); gap: 0; padding: 5px 0}
+  .bulletin > .headline-list small {max-width: none}
+}
+@container (max-width: 535px) {
+  .board-row {display:block}
+  .board-row > section + section {border-left: none}
+  .board-row .bulletin + .bulletin {border-top:1px solid var(--line); padding-top:9px; margin-top:9px}
+  .bulletin > .headline-list a {grid-template-columns: minmax(0,1fr) auto; gap:7px; min-height:30px}
+  .board-head {margin-bottom: 4px}
+}
+@media(max-width: 730px) {
+  .repo-filters {grid-template-columns: repeat(2,minmax(0,1fr))}
+  .repo-query .btn {padding-inline: 11px}
+  .repo-hits .btn {padding-inline: 7px}
+  .repo-hits article {align-items: start}
+  .news-browser .headline-list a {grid-template-columns: 1fr; gap: 3px}
+  .news-browser .headline-list svg {display:none}
+  .hero .board-fold {font-size:11px}
+  .hero:has(.browse-repos) .feed-actions {position: static; margin-top: 9px; flex-wrap:wrap; justify-content:flex-start}
+  .hero:has(.browse-repos) .feed-actions .btn {font-size:12px; padding-inline: 8px}
+  .hero:has(.browse-repos) {height:auto; display:block}
+}

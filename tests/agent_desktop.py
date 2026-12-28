@@ -1,4 +1,4 @@
-"""Optional Chromium checks for Pi. Ollama and GitHub stay offline."""
+"""Optional Chromium checks for Pi. Model APIs and GitHub stay offline."""
 
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -22,6 +22,7 @@ def panel(page):
 
 def ask(aside, question):
     box = aside.get_by_label("向 Pi 提问", exact=True)
+    expect(aside.get_by_label("助手模式")).to_be_visible()
     box.fill(question)
     box.press("Enter")
 
@@ -36,7 +37,7 @@ def open_demo(page, number):
 def demo(page, url):
     page.goto(url + "/?demo=1")
     aside = open_demo(page, 218)
-    aside.get_by_role("button", name="演练修复与验证").click()
+    ask(aside, "演练修复与验证")
     expect(aside).to_contain_text("DemoClient(timeout=60)")
     # Preview is read-only. No patch, staged file or evidence sign-off yet.
     expect(page.locator(".flow-footer")).to_contain_text("0 / 4")
@@ -51,9 +52,12 @@ def demo(page, url):
     })""")
     assert not note.get("verified")
     assert not any(note["work"].get(k) for k in ("path", "edited", "check", "outcome"))
+    page.get_by_role("checkbox", name="我已核对 Issue 原文").check()
+    page.get_by_role("button", name="保存草稿", exact=True).click()
     aside.get_by_role("button", name="采纳补丁并查看验证").click()
     expect(page.locator("main .result")).to_have_text("已通过")
     expect(page.locator("main .diff")).to_contain_text("DemoClient(timeout=60)")
+    expect(page.locator("main .diff")).to_contain_text("HTTP connection timeout")
     expect(page.locator(".flow-footer")).to_contain_text("3 / 4")
 
     question = "下一步做什么"
@@ -67,13 +71,13 @@ def demo(page, url):
     expect(message).to_be_visible()
     page.goto(url + "/?demo=1")
     open_demo(page, 164)
-    expect(message).to_have_count(0)
+    expect(message).to_be_visible()
+    expect(aside.locator(".pi-apply")).to_have_count(0)
     expect(page.locator(".flow-footer")).to_contain_text("0 / 4")
 
 
-def local_model(page, url):
+def api_models(page, url):
     turns = []
-
     def chat(route):
         turns.append(route.request.post_data_json)
         if len(turns) == 1:
@@ -81,14 +85,38 @@ def local_model(page, url):
         else:
             route.fulfill(json={"tool": "", "text": "模拟模型已核对证据"})
 
-    page.route("**/api/assistant", lambda route: route.fulfill(json={"model": "test-model"}))
+    page.route("**/api/assistant", lambda route: route.fulfill(json={"model": "test-model", "providers": [
+        {"id": "gemini", "label": "Gemini", "model": "test-model"},
+        {"id": "openai", "label": "OpenAI", "model": "other-model"},
+    ]}))
     page.route("**/api/agent", chat)
     page.goto(url + "/?demo=1")
+    aside = panel(page)
+    field = aside.get_by_label("向 Pi 提问")
+    field.fill("未发送")
+    aside.get_by_label("助手模式").select_option("openai")
+    aside.evaluate("el => { window.panelBefore = el }")
+    page.locator("main .issue").nth(1).click()
+    assert aside.evaluate("el => el === window.panelBefore")
+    expect(field).to_have_value("未发送")
+    expect(aside.get_by_label("助手模式")).to_have_value("openai")
+    field.fill("")
+    aside.get_by_label("助手模式").select_option("gemini")
+
+    page.goto(url + "/?demo=1")
     aside = open_demo(page, 218)
-    aside.locator('[aria-label="助手模式"]').select_option("model")
+    picker = aside.get_by_label("助手模式")
+    expect(picker).to_have_value("gemini")
+    picker.select_option("gemini")
+    expect(aside.locator(".pi-info, .pi-choices, .pi-quick")).to_have_count(0)
     ask(aside, "请结合当前 Issue 的具体内容，概括它适合我吗？")
     expect(aside).to_contain_text("模拟模型已核对证据")
     first, second = turns
+    assert first["provider"] == second["provider"] == "gemini"
+    picker.select_option("openai")
+    ask(aside, "请简要总结。")
+    expect(aside.locator(".pi-answer")).to_have_count(2)
+    assert turns[-1]["provider"] == "openai"
     assert "inspect_issue" in {tool["name"] for tool in first["tools"]}
     assert len(second["messages"]) > len(first["messages"])
     assert second["messages"][-1]["content"].strip()
@@ -233,13 +261,16 @@ if __name__ == "__main__":
             ):
                 route.continue_()
             elif target == url + "/api/assistant":
-                route.fulfill(json={"model": ""})
+                route.fulfill(json={"model": "Offline model"})
+            elif target == url + "/api/agent":
+                from offline_agent import respond
+                respond(route)
             else:
                 blocked.append(target)
                 route.abort()
 
         try:
-            for scenario in (demo, local_model, search, check_duplicates):
+            for scenario in (demo, api_models, search, check_duplicates):
                 page = browser.new_page(viewport={"width": 1440, "height": 900})
                 page.set_default_timeout(8000)
                 page.context.route("**/*", offline)

@@ -12,7 +12,10 @@ TIMEOUT_DOC = """# Demo client
 Use `DemoClient()` to start a session.
 """
 TIMEOUT_EXAMPLE = """
-The default timeout is 30 seconds. To override it for a slow operation:
+The default timeout is 30 seconds. This session read timeout limits the wait for a response.
+The HTTP connection timeout applies only when establishing a connection.
+
+To override the session read timeout for a slow operation:
 
 ```python
 client = DemoClient(timeout=60)
@@ -35,7 +38,7 @@ def _example(number, title):
             "path": "docs/client.md",
             "original": TIMEOUT_DOC,
             "suggested": TIMEOUT_DOC + TIMEOUT_EXAMPLE,
-            "command": "示例文档检查 · DemoClient 默认 30 秒及覆盖示例",
+            "command": "示例文档检查 · 会话读取与 HTTP 连接超时、默认值及覆盖示例",
         }
     title = " ".join(title.split())
     original = f"# Case {number}: {title}\n\nDocumentation exercise only.\n"
@@ -58,9 +61,13 @@ def _run_example(number, text):
         failures = []
         if not default:
             failures.append("缺少示例约定的默认值说明（default timeout is 30 seconds）")
-        if not override or override[1] == "30":
-            failures.append("缺少设置不同超时值的示例，如 client = DemoClient(timeout=60)")
-        success = "已找到默认 30 秒的说明和覆盖示例。"
+        if not re.search(r"\bsession read timeout\b[^.\n]*(?:response|read data)", text, re.I):
+            failures.append("请说明会话读取超时限制等待响应的时间")
+        if not re.search(r"\bHTTP connection timeout\b[^.\n]*(?:connect|establish)", text, re.I):
+            failures.append("请说明 HTTP 连接超时限制建立连接的时间")
+        if not override or override[1] != "60":
+            failures.append("请按演练目标给出 client = DemoClient(timeout=60) 示例")
+        success = "已找到默认 30 秒的说明和覆盖示例，以及会话读取与 HTTP 连接超时的说明。"
     else:
         failures = [
             f"缺少 {heading} 小节或正文"

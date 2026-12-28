@@ -14,6 +14,7 @@ export type Scan = {
   incomplete?: boolean
 }
 export type Note = {
+  activeDays?: string[]
   issue: Issue
   saved?: boolean
   via?: Work['via']
