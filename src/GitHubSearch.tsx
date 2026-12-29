@@ -10,17 +10,75 @@ import {
   splitQuery,
   type SearchResult,
 } from './search'
+import { api } from './workflow'
 import './search.css'
+import { StarFilter, anyStars, rangeError, type StarRange } from './StarFilter'
+
+type RepoMatches = {
+  items: { repo: string; stars: number; language: string }[]
+  incomplete: boolean
+}
+
+function RepoPicker({ stars, language, choose }: {
+  stars: StarRange
+  language: string
+  choose: (repo: string) => void
+}) {
+  const [matches, show] = useState<RepoMatches>()
+  const [error, fail] = useState('')
+  const [busy, wait] = useState(false)
+  const request = useRef<AbortController | null>(null)
+  useEffect(() => () => request.current?.abort(), [])
+  async function find() {
+    if (busy) return
+    const ctrl = new AbortController()
+    request.current = ctrl
+    wait(true)
+    fail('')
+    try {
+      const data = await api<RepoMatches>('star-repos?' + new URLSearchParams({ ...stars, language }),
+        undefined, AbortSignal.any([ctrl.signal, AbortSignal.timeout(18000)]))
+      if (!ctrl.signal.aborted) show(data)
+    } catch (e) {
+      if (!ctrl.signal.aborted) fail(e instanceof Error && e.name !== 'TimeoutError' ? e.message : '仓库搜索超时。')
+    } finally {
+      if (!ctrl.signal.aborted) wait(false)
+    }
+  }
+  return (
+    <div className="repo-picker">
+      <button type="button" className="text-btn" disabled={busy} aria-expanded={!!matches}
+        onClick={() => matches ? show(undefined) : void find()}>
+        <Search size={14} />{busy ? '正在查找仓库…' : matches ? '收起仓库列表' : '先按 Star 找仓库'}
+      </button>
+      {error && <p className="error" role="alert">{error}</p>}
+      {matches && <>
+        <p role="status">
+          {matches.items.length ? '按 Star 数排序 · 选择仓库后继续搜索 Issue' : '未找到符合条件的仓库，请调整范围。'}
+          {matches.incomplete && ' GitHub 仅返回了部分结果。'}
+        </p>
+        <div className="repo-choices">
+          {matches.items.map(({ repo, stars, language }) => (
+            <button key={repo} type="button" aria-label={'选择仓库 ' + repo} onClick={() => choose(repo)}>
+              <bdi>{repo}</bdi><span>{language} · ★ {stars.toLocaleString('en-US')}</span>
+            </button>
+          ))}
+        </div>
+      </>}
+    </div>
+  )
+}
 
 type SearchProps = {
   skills: string[]
   initial: string
   close: () => void
-  onResult: (result: SearchResult) => void
+  onResult: (result: SearchResult, stars: StarRange) => void
 }
 
 export function GitHubSearch({ skills, initial, close, onResult }: SearchProps) {
   const [form, setForm] = useState(() => splitQuery(initial))
+  const [stars, setStars] = useState(anyStars)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const request = useRef<AbortController | null>(null)
@@ -40,14 +98,14 @@ export function GitHubSearch({ skills, initial, close, onResult }: SearchProps) 
   }
 
   async function submit() {
-    if (request.current) return
+    if (request.current || rangeError(stars)) return
     const controller = new AbortController()
     request.current = controller
     setBusy(true)
     setError('')
     try {
       const result = await searchIssues(query, controller.signal)
-      if (!controller.signal.aborted) onResult(result)
+      if (!controller.signal.aborted) onResult(result, stars)
     } catch (err) {
       if (!controller.signal.aborted)
         setError(err instanceof Error ? err.message : '搜索失败，请稍后重试。')
@@ -149,6 +207,22 @@ export function GitHubSearch({ skills, initial, close, onResult }: SearchProps) 
               尚未指派
             </label>
           </div>
+          <StarFilter range={stars} change={setStars} />
+          <small className="star-hint">直接搜索会对本次返回的最多 12 条 Issue 应用 Star 条件。</small>
+          {(stars.minStars || stars.maxStars) && !rangeError(stars) && !typedLanguage &&
+            !/(?:^|[ (])-?repo:/i.test(query) && (
+            <RepoPicker stars={stars} language={form.lang}
+              key={[stars.minStars, stars.maxStars, form.lang].join('/')}
+              choose={(repo) => {
+                const text = ('repo:' + repo + ' ' + form.text).trim()
+                if (joinQuery({ ...form, text }).length > 256) {
+                  setError('添加仓库后查询超过 256 个字符，请缩短关键词。')
+                  return
+                }
+                update({ text })
+                document.getElementById('github-query')?.focus()
+              }} />
+          )}
         </fieldset>
         <div className="query-preview">
           <span>查询预览</span>
@@ -167,11 +241,11 @@ export function GitHubSearch({ skills, initial, close, onResult }: SearchProps) 
               取消搜索
             </button>
           ) : (
-            <button type="button" className="text-btn" onClick={() => update(splitQuery(''))}>
+            <button type="button" className="text-btn" onClick={() => { update(splitQuery('')); setStars(anyStars) }}>
               重置
             </button>
           )}
-          <button type="submit" className="btn primary" disabled={busy || !query}>
+          <button type="submit" className="btn primary" disabled={busy || !query || !!rangeError(stars)}>
             {busy ? <LoaderCircle className="query-spinner" /> : <Search />}
             {busy ? '搜索中' : '搜索 Issue'}
           </button>

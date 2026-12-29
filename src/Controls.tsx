@@ -4,6 +4,7 @@ import { defaultFilters, type Filters, type Scan } from './model'
 import type { Issue } from './types'
 import { validRepository } from './search'
 import { Select } from './SelectMenu'
+import { StarFilter, rangeError } from './StarFilter'
 
 export { Select }
 
@@ -271,6 +272,7 @@ export function FilterDialog({
           </label>
         )
       })}
+      <StarFilter range={draft} change={(range) => set({ ...draft, ...range })} />
       <label className="check">
         <input
           type="checkbox"
@@ -291,7 +293,7 @@ export function FilterDialog({
         <button className="text-btn" onClick={() => save(defaultFilters)}>
           重置筛选
         </button>
-        <button className="btn primary" onClick={() => save(draft)}>
+        <button className="btn primary" disabled={!!rangeError(draft)} onClick={() => save(draft)}>
           应用筛选 <ArrowRight />
         </button>
       </footer>

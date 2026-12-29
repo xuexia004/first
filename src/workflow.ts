@@ -11,7 +11,15 @@ export type Run = { passed: boolean; output: string }
 export type EvidenceAlert = 'changed' | 'closed' | 'unavailable'
 export type StatusListener = (issue: Issue, thread?: Thread) => void
 type RunNotes = { command?: string; before?: string; after?: string }
+export type WorkFile = {
+  path: string
+  sourceLine?: number
+  original: string
+  edited?: string
+  url?: string
+}
 export type Check = {
+  paths?: string[]
   patch: string
   added: number
   removed: number
@@ -20,9 +28,10 @@ export type Check = {
   result?: Run
 }
 export type Work = {
+  otherFiles?: WorkFile[]
   evidenceAlert?: EvidenceAlert
   archived?: boolean
-  via?: 'feed' | 'search' | 'scan' | 'demo'
+  via?: 'feed' | 'search' | 'scan' | 'demo' | 'trends'
   startedAt?: string
   step?: Stage
   touched?: string
@@ -184,14 +193,46 @@ export function saveFile(filename: string, text: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export function checkFile(issue: Issue, w: Work, edited: string) {
-  return api<Check>('lab', {
-    action: 'check',
-    path: w.path,
-    original: w.original,
-    edited,
-    example: issue.demo ? issue.number : undefined,
-  })
+export function workFiles(w: Work): WorkFile[] {
+  if (!w.path || w.original === undefined) return []
+  const { path, original, url, sourceLine, edited } = w
+  return [{ path, original, url, sourceLine, edited }, ...(w.otherFiles ?? [])]
+}
+
+export function modifiedFiles(w: Work) {
+  return workFiles(w).filter((f) => f.edited !== undefined && f.original !== f.edited)
+}
+
+export function switchFile(w: Work, file: WorkFile): Partial<Work> {
+  // Only the active file changes. Reorder neither the patch nor the review basis.
+  const remaining = workFiles(w).filter((f) => f.path !== file.path)
+  return { ...file, edited: file.edited, url: file.url, sourceLine: file.sourceLine,
+    otherFiles: remaining, suggested: undefined }
+}
+
+export async function checkFile(issue: Issue, w: Work, edited: string, signal?: AbortSignal) {
+  const files = (issue.demo ? workFiles({ ...w, edited }) : modifiedFiles({ ...w, edited })).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+  if (!files.length) throw Error('当前还没有改动。')
+  if (files.length > 8 || new Set(files.map((f) => f.path)).size !== files.length)
+    throw Error('每个补丁最多包含 8 个不同的文件。')
+  // Use the same bounded checks for each file. Publish no partial patch on failure.
+  const result: Check = { paths: [], patch: '', checks: [], added: 0, removed: 0 }
+  for (const file of files) {
+    const check = await api<Check>('lab', {
+      action: 'check', path: file.path, original: file.original, edited: file.edited,
+      example: issue.demo ? issue.number : undefined,
+    }, signal)
+    if (issue.demo) return check
+    if (!check.patch) throw Error('生成文件差异失败，请检查修改内容。')
+    result.paths!.push(file.path)
+    result.added += check.added
+    result.removed += check.removed
+    result.patch += check.patch
+    if (new TextEncoder().encode(result.patch).length > 1024 * 1024) throw Error('合并补丁超过 1 MiB，请拆分改动。')
+    result.checks.push(...check.checks.map((item) => files.length > 1
+      ? { ...item, name: file.path + ' · ' + item.name } : item))
+  }
+  return result
 }
 
 export const states = { open: '待评审', draft: '草稿', merged: '已合并', closed: '已关闭' }
@@ -254,7 +295,9 @@ export function contributionReport(i: Issue, w: Work, verified: number[], draft?
       notice || (!i.demo && prReminder(i)),
       '## 调查记录',
       w.summary,
-      w.url || w.path,
+      w.check?.paths?.length
+        ? w.check.paths.map((path) => workFiles(w).find((f) => f.path === path)?.url || path).join('\n')
+        : w.url || w.path,
       w.ref,
       '## 留言草稿',
       codeBlock(draft ?? (notice ? undefined : draftText(i))),

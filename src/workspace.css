@@ -532,3 +532,10 @@
     margin-top: 14px;
   }
 }
+.patch-files { margin-bottom: 12px; font-size: 13px; color: var(--muted) }
+.patch-files .horizontal { margin-top: 0; justify-content: space-between; flex-wrap: wrap; gap: 5px 12px }
+.local-save { font-size: 12px; color: #973912; min-width: 9em }
+.local-save[data-state=saved] { color: #316742 }
+.patch-paths { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px }
+.patch-paths button { padding: 6px 10px; background: var(--paper); color: var(--ink); max-width: 100%; border-radius: 7px; overflow-wrap: anywhere; text-align: left }
+.patch-paths button[aria-pressed=true] { color: var(--accent-dark); background: #fbe6d5 }

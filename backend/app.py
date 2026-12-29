@@ -14,7 +14,7 @@ import assistant_local
 import github_search
 import lab
 import server
-from backend import discovery
+from backend import discovery, stars, trends
 from backend.accounts import install_accounts
 from backend.guard import PublicGZip, SiteFiles, install_guard
 from backend.site import install_site
@@ -97,7 +97,7 @@ def create_app():
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "version": "0.5.0"}
+        return {"status": "ok", "version": "0.6.0"}
 
     @app.get("/api/assistant")
     def capabilities():
@@ -125,12 +125,18 @@ def create_app():
                 raise ScanError(500, "任务执行失败，请检查本地服务配置。") from exc
 
     @app.get("/api/discover")
+    @app.get("/api/trends")
+    @app.get("/api/repo-stars")
+    @app.get("/api/star-repos")
     @app.get("/api/repository")
     @app.get("/api/issue-status")
     def explore(request: Request):
         path = request.scope["route"].path
         action, required, optional = {
             "/api/discover": (discovery.discover, set(), {"language"}),
+            "/api/trends": (trends.trends, set(), {"days", "metric"}),
+            "/api/repo-stars": (stars.repo_stars, {"repos"}, set()),
+            "/api/star-repos": (stars.search_repos, set(), {"minStars", "maxStars", "language"}),
             "/api/repository": (discovery.repository, {"repo"}, set()),
             "/api/issue-status": (discovery.issue_status, {"repo", "number"}, {"page"}),
         }[path]
@@ -145,11 +151,13 @@ def create_app():
     @app.get("/api/evidence")
     @app.get("/api/context")
     @app.get("/api/file")
+    @app.get("/api/tree")
     @app.get("/api/pr")
     def investigate(request: Request):
         kind = request.scope["route"].path.removeprefix("/api/")
         params = request.query_params
-        keys = {"scan": {"repo"}, "search": {"q"}, "file": {"repo", "ref", "path"}}.get(kind, {"repo", "number"})
+        keys = {"scan": {"repo"}, "search": {"q"}}.get(kind,
+            {"repo", "ref", "path"} if kind in ("file", "tree") else {"repo", "number"})
         if set(params) != keys or len(params.multi_items()) != len(keys):
             raise ScanError(400, "查询参数缺失、重复或不受支持。")
         if kind in ("scan", "search"):

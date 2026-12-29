@@ -258,3 +258,7 @@
 .issue-thread > ol > li { scroll-margin-top:28px }
 .review-original { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; font-size:13px }
 .review-original button { font-size:13px }
+.related-pulls { display:flex; flex-wrap:wrap; gap:6px 16px; margin:10px 0 4px; align-items:center }
+.related-pulls a, .related-pulls button { display:inline-flex; align-items:center; gap:3px; font-size:13px; white-space:nowrap }
+.related-pulls .input { width:100%; font-size:14px; min-width:0; height:38px }
+.related-pulls .input input { min-width:0 }

@@ -22,6 +22,50 @@ import uuid
 
 from lab import validate_path
 
+MAX_PATCH = 1024 * 1024
+MAX_FILES = 8
+HUNK = re.compile(rb"@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@(?: .*)?\n")
+
+
+def _patch_paths(patch):
+    """Accept concatenated unified diffs for distinct, existing UTF-8 files only."""
+    if not patch or len(patch) > MAX_PATCH or b"\0" in patch:
+        raise ValueError("请选择非空的 ContribLens 文本补丁（最多 1 MiB）。")
+    patch.decode("utf-8")
+    stream = io.BytesIO(patch)
+    line = stream.readline()
+    paths = []
+    while line:
+        if not line.startswith(b"--- a/") or stream.readline() != b"+++ b/" + line[6:]:
+            raise ValueError("补丁只能修改已有文件，不支持新增、删除、重命名或更改文件模式。")
+        path = line[6:-1].decode("utf-8")
+        validate_path(path)
+        if path in paths or len(paths) >= MAX_FILES:
+            raise ValueError("补丁最多修改 8 个文件，同一路径不能重复。")
+        paths.append(path)
+        line = stream.readline()
+        if not line.startswith(b"@@ "):
+            raise ValueError("缺少文本补丁内容。")
+        while line.startswith(b"@@ "):
+            hunk = HUNK.fullmatch(line)
+            if not hunk:
+                raise ValueError("无法读取补丁行号。")
+            # A source line can itself look like a file header. Count each
+            # side of the hunk instead of splitting on '---' or '+++'.
+            old, new = (int(n or b"1") for n in hunk.groups())
+            line = stream.readline()
+            while old or new:
+                if line[:1] not in (b" ", b"-", b"+"):
+                    raise ValueError("文本补丁内容不完整。")
+                old -= line[:1] != b"+"
+                new -= line[:1] != b"-"
+                if old < 0 or new < 0:
+                    raise ValueError("补丁行数不一致。")
+                line = stream.readline()
+                if line == b"\\ No newline at end of file\n":
+                    line = stream.readline()
+    return paths
+
 
 def _git(directory, *args, data=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -116,18 +160,24 @@ def verify(repo, patch, image, command):
         raise ValueError("请在 -- 后显式指定容器内要运行的回归命令。")
     if not image or image.startswith("-") or any(c.isspace() for c in image):
         raise ValueError("请输入本地镜像名称。")
-    if len(patch) > 1024 * 1024 or not patch.startswith(b"--- a/"):
-        raise ValueError("请选择非空的 ContribLens 单文件文本补丁（最多 1 MiB）。")
+    paths = _patch_paths(patch)
     with tempfile.TemporaryDirectory(prefix="contriblens-") as tmp:
         directory = Path(tmp)
         commit = _export_head(repo.resolve(), directory)
+        for path in paths:
+            target = directory / path
+            if not target.is_file() or target.is_symlink():
+                raise ValueError("补丁目标必须是 HEAD 中可供测试的普通文件。")
+            original = target.read_bytes()
+            if b"\0" in original:
+                raise ValueError("不支持修改二进制文件。")
+            original.decode("utf-8")
         stat = _git(directory, "apply", "--numstat", "-z", "-", data=patch)
-        if not re.fullmatch(rb"\d+\t\d+\t[^\x00]+\x00", stat):
-            raise ValueError("仅支持单文件文本补丁。")
-        path = stat.split(b"\t", 2)[2][:-1].decode()
-        validate_path(path)
-        if not (directory / path).is_file():
-            raise ValueError("补丁目标必须是 HEAD 中可供测试的文件。")
+        records = stat.split(b"\0")
+        if (records[-1] or len(records) != len(paths) + 1 or
+                any(not re.fullmatch(rb"[0-9]+\t[0-9]+\t" + re.escape(path.encode()), row)
+                    for path, row in zip(paths, records))):
+            raise ValueError("Git 识别的修改与补丁中的文件列表不一致。")
         _git(directory, "apply", "--check", "-", data=patch)
         baseline = _run_container(directory, image, command)
         _git(directory, "apply", "-", data=patch)
@@ -150,7 +200,7 @@ def main():
         if args.output.exists():
             raise ValueError("结果文件已存在，请指定新路径。")
         with args.patch.open("rb") as handle:
-            patch = handle.read(1024 * 1024 + 1)
+            patch = handle.read(MAX_PATCH + 1)
         command = args.command[1:] if args.command[:1] == ["--"] else args.command
         record = verify(args.repo, patch, args.image, command)
         with args.output.open("x", encoding="utf-8") as output:

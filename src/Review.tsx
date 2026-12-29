@@ -33,6 +33,33 @@ function PRLink({ pr }: { pr: PullReference }) {
   )
 }
 
+function RelatedPulls({ issue }: { issue: Issue }) {
+  const [expanded, expand] = useState(false)
+  const [term, setTerm] = useState('')
+  const pulls = 'https://github.com/' + issue.repo + '/pulls?'
+  const query = (text: string) => pulls + new URLSearchParams({ q: 'is:pr ' + text })
+  const words = term.match(/[\p{L}\p{N}_][\p{L}\p{N}_.-]*/gu)?.map((word) => '"' + word + '"').join(' ')
+  return (
+    <div className="related-pulls">
+      <a href={query(issue.number + ' in:title,body,comments')} target="_blank" rel="noreferrer">
+        查找引用 #{issue.number} 的 PR <ArrowUpRight size={13} />
+      </a>
+      <button className="text-btn" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+        按关键词查找 <ChevronDown size={14} />
+      </button>
+      {expanded && (
+        <div className="input">
+          <input aria-label="相关 PR 关键词" placeholder="模块名或错误信息" maxLength={80}
+            value={term} onChange={(e) => setTerm(e.target.value)} />
+          {words && <a href={query('is:open ' + words + ' in:title,body')} target="_blank" rel="noreferrer">
+            搜索开放 PR <ArrowUpRight size={13} />
+          </a>}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Evidence({ issue, n }: { issue: Issue; n: number }) {
   if (n === 0) {
     if (issue.demo) return <p>{issue.body}</p>
@@ -71,6 +98,7 @@ function Evidence({ issue, n }: { issue: Issue; n: number }) {
           <p>Issue 时间线{limited(check.timeline)}，请到 GitHub 核实。</p>
         )}
         {check && check.open !== 'complete' && <p>开放 PR 列表{limited(check.open)}，请到 GitHub 核实。</p>}
+        {!issue.demo && <RelatedPulls key={issue.url} issue={issue} />}
       </>
     )
   }

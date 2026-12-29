@@ -4,7 +4,7 @@ import type { Issue } from './types'
 import { category, prStatus, scoreParts, type MatchProfile } from './recommend'
 
 export type Status = ReturnType<typeof category>
-export type View = 'progress' | 'space' | 'discover' | 'saved' | 'drafts' | 'records'
+export type View = 'progress' | 'space' | 'trends' | 'discover' | 'saved' | 'drafts' | 'records'
 export type Scan = {
   repo: string
   issues: Issue[]
@@ -12,6 +12,7 @@ export type Scan = {
   query?: string
   total?: number
   incomplete?: boolean
+  fromTrends?: boolean
 }
 export type Note = {
   issue: Issue
@@ -98,7 +99,7 @@ export function useLocal<T>(key: string, initial: T) {
   return [value, set, failed] as const
 }
 
-export const defaultFilters = { label: '', language: '', unassigned: false, withoutPR: false }
+export const defaultFilters = { label: '', language: '', unassigned: false, withoutPR: false, minStars: '', maxStars: '' }
 export type Filters = typeof defaultFilters
 
 export function filterIssues(issues: Issue[], search: string, repo: string, filter: Filters) {

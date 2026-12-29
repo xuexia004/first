@@ -88,13 +88,7 @@ def rank_paths(tree, issue):
     return {"paths": paths, "truncated": truncated, "guide": guide}
 
 
-def context(client, repo, meta, number):
-    branch = meta["default_branch"]
-    if not branch:
-        raise ScanError(409, "仓库还没有默认分支。")
-    issue, _ = client.get(f"/repos/{repo}/issues/{number}")
-    if "pull_request" in issue:
-        raise ScanError(422, "请输入 Issue 编号，此编号属于 PR。")
+def _head(client, repo, branch):
     commits, _ = client.get(f"/repos/{repo}/commits?sha={quote(branch, safe='')}&per_page=1")
     if not commits:
         raise ScanError(409, "默认分支还没有提交。")
@@ -102,14 +96,72 @@ def context(client, repo, meta, number):
     tree_ref = commits[0]["commit"]["tree"]["sha"]
     if not SHA.fullmatch(ref) or not SHA.fullmatch(tree_ref):
         raise ScanError(502, "GitHub 返回的提交信息不完整。")
+    return ref, tree_ref
+
+
+def context(client, repo, meta, number):
+    branch = meta["default_branch"]
+    if not branch:
+        raise ScanError(409, "仓库还没有默认分支。")
+    issue, _ = client.get(f"/repos/{repo}/issues/{number}")
+    if "pull_request" in issue:
+        raise ScanError(422, "请输入 Issue 编号，此编号属于 PR。")
+    ref, tree_ref = _head(client, repo, branch)
     tree, _ = client.get(f"/repos/{repo}/git/trees/{tree_ref}?recursive=1")
     return {"branch": branch, "ref": ref, **rank_paths(tree, issue)}
+
+
+def directory(client, repo, meta, ref, path):
+    """One non-recursive tree at a pinned commit, independent of the ranked path index."""
+    if path != "" and not valid_path(path):
+        raise ScanError(400, "请提供有效的仓库相对目录路径。")
+    if not (ref == "" and path == "") and (not isinstance(ref, str) or not SHA.fullmatch(ref)):
+        raise ScanError(400, "请提供完整的 40 位提交 SHA。")
+    branch = meta["default_branch"]
+    if not branch:
+        raise ScanError(409, "仓库还没有默认分支。")
+    if not ref:
+        ref, _ = _head(client, repo, branch)
+    # The Git Trees API understands commit:path. Unlike Contents, this exposes
+    # symlinks and submodules as such and does not dereference them for browsing.
+    revision = quote(f"{ref}:{path}" if path else ref, safe="")
+    tree, _ = client.get(f"/repos/{repo}/git/trees/{revision}")
+    if not isinstance(tree["tree"], list) or type(tree["truncated"]) is not bool:
+        raise ScanError(502, "GitHub 返回的目录信息不完整。")
+    truncated = tree["truncated"] or len(tree["tree"]) > PATH_LIMIT
+    entries = []
+    prefix = path + "/" if path else ""
+    for entry in tree["tree"][:PATH_LIMIT]:
+        name = entry["path"]
+        if not valid_path(name) or "/" in name or not valid_path(prefix + name):
+            truncated = True
+            continue
+        kind, mode = entry["type"], entry["mode"]
+        item = {"name": name}
+        if kind == "tree" and mode == "040000":
+            item["kind"] = "dir"
+        elif kind == "blob" and mode in ("100644", "100755"):
+            size = entry["size"]
+            if type(size) is not int or size < 0:
+                raise ScanError(502, "GitHub 返回的文件大小无效。")
+            item.update(kind="file", size=size)
+        elif kind == "blob" and mode == "120000":
+            item["kind"] = "symlink"
+        elif kind == "commit" and mode == "160000":
+            item["kind"] = "submodule"
+        else:
+            truncated = True
+            continue
+        entries.append(item)
+    entries.sort(key=lambda item: (item["kind"] != "dir", item["name"].casefold()))
+    return {"branch": branch, "ref": ref, "path": path, "entries": entries, "truncated": truncated}
 
 
 def source_file(client, repo, ref, path):
     encoded = quote(path, safe="/")
     data, _ = client.get(f"/repos/{repo}/contents/{encoded}?ref={ref}")
-    if not isinstance(data, dict) or data.get("type") != "file" or data.get("path") != path:
+    if (not isinstance(data, dict) or data.get("type") != "file" or data.get("path") != path
+            or "target" in data or "submodule_git_url" in data):
         raise ScanError(422, "请选择仓库中的普通文件。")
     if data["size"] > FILE_LIMIT:
         raise ScanError(413, "文件超过 100 KiB，暂不支持预览。")

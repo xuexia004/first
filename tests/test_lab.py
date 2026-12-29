@@ -105,6 +105,16 @@ class CliTests(unittest.TestCase):
         (self.repo / "local.txt").touch()
         self.diff = check("calc.py", "x = 1\n", "x = 2\n")["patch"].encode()
 
+    def commit_files(self, files):
+        for name, data in files.items():
+            target = self.repo / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        cli._git(self.repo, "add", "--", *files)
+        cli._git(self.repo, "-c", "user.name=Demo", "-c", "user.email=test@example.invalid",
+                 "commit", "-qm", "more files")
+        return cli._git(self.repo, "rev-parse", "HEAD").decode().strip()
+
     def test_check_and_apply_on_head_without_touching_user_files(self):
         snapshots = []
 
@@ -125,6 +135,78 @@ class CliTests(unittest.TestCase):
         with patch.object(cli, "_run_container") as run:
             with self.assertRaises(subprocess.CalledProcessError):
                 cli.verify(self.repo, self.diff.replace(b"x = 1", b"x = 3"), "test-image", ["test"])
+            run.assert_not_called()
+
+    def test_multiple_files_share_one_head_and_one_pair_of_runs(self):
+        name = "tests/多行 测试.txt"
+        # File-header lookalikes inside a hunk, CRLF, two hunks, no final LF.
+        body = "".join(f"same {n}\r\n" for n in range(12))
+        original, edited = "-- a/foo\r\n" + body + "before", "++ b/bar\r\n" + body + "after"
+        commit = self.commit_files({name: original.encode()})
+        diff = self.diff + check(name, original, edited)["patch"].encode()
+        snapshots = []
+
+        def fake_run(directory, image, command):
+            snapshots.append(((directory / "calc.py").read_bytes(), (directory / name).read_bytes()))
+            return {"passed": len(snapshots) == 2, "exitCode": 2 - len(snapshots), "output": ""}
+
+        with patch.object(cli, "_run_container", side_effect=fake_run):
+            record = cli.verify(self.repo, diff, "image", ["test"])
+        self.assertEqual(snapshots, [(b"x = 1\n", original.encode()), (b"x = 2\n", edited.encode())])
+        self.assertEqual(record["commit"], commit)
+        self.assertEqual(record["version"], 1)
+        self.assertEqual(record["patchSha256"], hashlib.sha256(diff).hexdigest())
+        self.assertEqual(self.source.read_text(), "uncommitted work")
+        self.assertEqual((self.repo / name).read_bytes(), original.encode())
+
+    def test_eight_files_limit_and_no_duplicate_or_oversized_patch(self):
+        files = {f"test{i}.txt": b"old\n" for i in range(8)}
+        self.commit_files(files)
+        diff = b"".join(check(name, "old\n", "new\n")["patch"].encode() for name in files)
+        with patch.object(cli, "_run_container", return_value={"passed": True}) as run:
+            cli.verify(self.repo, diff, "image", ["test"])
+            self.assertEqual(run.call_count, 2)
+            run.reset_mock()
+            for invalid in (self.diff + diff, self.diff + self.diff, self.diff + b"x" * (1024 * 1024)):
+                with self.assertRaises(ValueError):
+                    cli.verify(self.repo, invalid, "image", ["test"])
+            run.assert_not_called()
+
+    def test_unsafe_or_unsupported_second_target_blocks_both_runs(self):
+        self.commit_files({"safe.txt": b"value\n", "binary.bin": b"value\n\0example\n"})
+        second = check("safe.txt", "value\n", "changed\n")["patch"].encode()
+        with patch.object(cli, "_run_container") as run:
+            for tail in [
+                *(second.replace(b"safe.txt", path) for path in (
+                    b"../outside", b".git/config", b".env", b"/absolute", b"dir\\name",
+                    b"missing.txt", b"binary.bin", b"local.txt",
+                )),
+                second.replace(b"a/safe.txt", b"/dev/null"),
+                second.replace(b"b/safe.txt", b"/dev/null"),
+                second.replace(b"b/safe.txt", b"b/calc.py"),
+                second.replace(b"changed", b"\0"),
+                second.replace(b"changed", b"\xff"),
+                b"diff --git a/safe.txt b/safe.txt\nold mode 100644\nnew mode 100755\n",
+                b"GIT binary patch\n",
+            ]:
+                with self.subTest(tail=tail), self.assertRaises(ValueError):
+                    cli.verify(self.repo, self.diff + tail, "image", ["test"])
+            with self.assertRaises(subprocess.CalledProcessError):
+                cli.verify(self.repo, self.diff + second.replace(b"value", b"wrong"), "image", ["test"])
+            run.assert_not_called()
+
+    def test_symbolic_link_in_second_target_never_reaches_test_environment(self):
+        link = self.repo / "alias.py"
+        try:
+            link.symlink_to("calc.py")
+        except OSError:
+            self.skipTest("host cannot create a symlink")
+        cli._git(self.repo, "add", "alias.py")
+        cli._git(self.repo, "-c", "user.name=Demo", "-c", "user.email=test@example.invalid",
+                 "commit", "-qm", "fixture symlink")
+        with patch.object(cli, "_run_container") as run:
+            with self.assertRaises(ValueError):
+                cli.verify(self.repo, self.diff + self.diff.replace(b"calc.py", b"alias.py"), "image", ["test"])
             run.assert_not_called()
 
     def test_docker_flags_and_zero_test_detection(self):

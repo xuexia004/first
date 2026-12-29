@@ -17,7 +17,8 @@ test('note projection excludes local source, patches, command history, logs and 
     issue: { ...issue, future: 'private', discussion: [{ author: 'a', body: 'text', url: '', token: 'private' }] },
     work: {
       ...note.work, original: 'private', edited: 'private', path: 'private', command: 'private',
-      check: { patch: 'private' }, before: 'private', after: 'private', outcome: 'pass',
+      otherFiles: [{ path: 'private.py', original: 'private source', edited: 'private edit', url: 'private URL' }],
+      check: { patch: 'private', paths: ['private', 'private.py'] }, before: 'private', after: 'private', outcome: 'pass',
       pr: {
         title: 'contribution', body: 'published body', previousBody: 'private', memo: 'follow up',
         bodyBasis: { summary: 'summary', verification: 'Verification', run: 1, future: 'private' },
@@ -35,6 +36,9 @@ test('note projection excludes local source, patches, command history, logs and 
   const merged = mergeNote(local, next)
   assert.equal(merged?.work?.check?.patch, 'private')
   assert.equal(merged?.work?.original, 'private')
+  assert.deepEqual(merged?.work?.otherFiles, local.work?.otherFiles)
+  assert.deepEqual(merged?.work?.check?.paths, local.work?.check?.paths)
+  assert.equal(mergeNote(undefined, next)?.work?.otherFiles, undefined)
   assert.equal(merged?.work?.pr?.previousBody, 'private')
   assert.deepEqual(projectNote(merged), next)
   assert.equal(mergeNote(undefined, next)?.work?.outcome, undefined)

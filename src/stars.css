@@ -1,0 +1,46 @@
+.star-field { margin: 17px 0 10px; min-width: 0 }
+.star-label, .star-inputs, .star-inputs label, .star-presets, .star-value, .star-status {
+  display: flex; align-items: center; gap: 7px
+}
+.star-label { font-size: 14px; font-weight: 640 }
+.star-label svg { color: var(--accent) }
+.star-label span, .star-hint { font-size: 12px; font-weight: 450; color: var(--muted) }
+.star-inputs { margin-top: 8px; gap: 10px }
+.star-inputs label { font-size: 13px; white-space: nowrap; padding-left: 12px; border: 1px solid var(--line); border-radius: 10px; flex: 1; min-width: 0; color: var(--muted) }
+.star-inputs label:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px #ce5b2620 }
+.star-inputs input { width: 100%; min-width: 0; font-size: 14px; color: var(--ink); padding: 9px 3px; outline: none; border: 0; background: none }
+.star-presets { margin-top: 9px; gap: 6px }
+.star-presets button { background: #faf6f2; padding: 5px 8px; font-size: 13px; border-radius: 7px; flex: 1; font-weight: 550 }
+.star-presets button:hover, .star-presets button[aria-pressed=true] { background: #fbe6d5; color: var(--accent-dark) }
+.star-status { color: var(--muted); font-size: 13px; flex-wrap: wrap; margin: -3px 0 12px; gap: 5px 12px }
+.star-status strong { color: var(--accent-dark); margin-right: 10px }
+.star-status button { font-size: 13px }
+.meta .star-value { flex: none; gap: 3px; display: inline-flex; color: #815320; font-variant-numeric: tabular-nums }
+.star-value svg { fill: #f7cb69 }
+@media (min-width: 1010px) and (max-width: 1360px) {
+  .navbar nav { margin-left: 6px; gap: 14px }
+  .navbar nav button { font-size: 14px; gap: 5px }
+}
+@media (min-width: 1010px) and (max-width: 1200px) {
+  .navbar nav button svg { display: none }
+  .navbar nav { gap: 12px; margin-left: 0 }
+}
+@media (max-width: 762px) {
+  .navbar nav button svg { display: none }
+  .meta .star-value { font-size: 12px }
+}
+@media (max-width: 380px) {
+  .navbar nav { gap: 3px }
+  .navbar nav button { font-size: 11.5px }
+  .navbar nav small { display: none }
+  .star-presets { gap: 3px }
+  .star-presets button { padding: 6px 4px; font-size: 12px }
+}
+.repo-picker { margin: 6px 0 4px }
+.repo-picker .text-btn { font-size: 13px; gap: 5px }
+.repo-picker p { font-size: 13px; margin: 7px 0 }
+.repo-choices { max-height: 192px; overflow-y: auto; border-radius: 10px; background: #faf6f2 }
+.repo-choices button { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 8px; width: 100%; padding: 9px 12px; font-size: 14px; text-align: left }
+.repo-choices button:hover, .repo-choices button:focus-visible { background: #fbe6d5 }
+.repo-choices bdi { font-weight: 600; overflow-wrap: anywhere }
+.repo-choices span { font-size: 13px; color: #785233 }

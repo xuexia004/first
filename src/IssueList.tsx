@@ -19,6 +19,7 @@ import {
   MessageSquare,
   SearchX,
   Sparkles,
+  Star,
   UserRound,
 } from 'lucide-react'
 import { Select } from './Controls'
@@ -89,6 +90,7 @@ type ListProps = {
   repo: string
   setRepo: (s: string) => void
   repos: Issue[]
+  starCount: (issue: Issue) => number | undefined
   sort: string
   setSort: (s: string) => void
   open: () => void
@@ -111,6 +113,7 @@ export function IssueList({
   setRepo,
   repos,
   sort,
+  starCount,
   setSort,
   open,
   drafts,
@@ -160,12 +163,14 @@ export function IssueList({
               ['rank', '推荐分'],
               ['recent', '最近更新'],
               ['comments', '评论数'],
+              ['stars', 'Star 数'],
             ]}
           />
         </header>
         <div ref={ref}>
           {rows.map((issue, index) => {
             const id = issueId(issue)
+            const stars = starCount(issue)
             const current = !!selection && issueId(selection) === id && (!compact || expanded)
             return (
               <Fragment key={id}>
@@ -193,6 +198,11 @@ export function IssueList({
                           {repoName(issue)}
                         </span>
                         <span>#{issue.number}</span>
+                        {stars !== undefined && (
+                          <span className="star-value" title={issue.demo ? '演示 Star 数' : '仓库 Star 数'}>
+                            <Star size={13} aria-label="Star" />{stars.toLocaleString('en-US')}
+                          </span>
+                        )}
                         {issue.demo && items.some((i) => !i.demo) && <span>演示</span>}
                         {issue.language && <span className="list-language">{issue.language}</span>}
                         {issue.labels.slice(0, 2).map((l) => (

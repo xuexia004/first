@@ -6,6 +6,7 @@ import {
   Compass,
   ListTodo,
   Shuffle,
+  TrendingUp,
   RefreshCw,
   UserRound,
   GraduationCap,
@@ -49,6 +50,8 @@ import '@fontsource-variable/newsreader'
 import { GitHubSearch } from './GitHubSearch'
 import { api, evidenceChanged, invalidateEvidence, type StatusListener } from './workflow'
 import type { SearchResult } from './search'
+import type { TrendOptions } from './Trends'
+import { useStarCounts, type StarRange } from './StarFilter'
 import './style.css'
 import './agent.css'
 import './account.css'
@@ -59,16 +62,19 @@ import './desktop.css'
 import './site.css'
 import './contrast.css'
 import './mobile.css'
+import './stars.css'
 import { identity, type Identity } from './session'
 import { useAccountData } from './accountData'
 
 const showcase = import.meta.env.MODE === 'showcase'
+const Trends = lazy(() => import('./Trends'))
 const Workspace = lazy(() => import('./Workspace').then(({ Workspace }) => ({ default: Workspace })))
 const Records = lazy(() => import('./Workspace').then(({ Records }) => ({ default: Records })))
 const AgentPanel = lazy(() => import('./AgentPanel'))
 
 const views = [
   ['discover', Compass, '发现 Issue'],
+  ['trends', TrendingUp, '趋势'],
   ['progress', ListTodo, '进行中'],
   ['saved', Bookmark, '我的收藏'],
   ['drafts', FilePenLine, '草稿箱'],
@@ -78,6 +84,7 @@ const icons = { investigate: CheckCircle2, discuss: MessagesSquare, active: GitP
 
 type ListState = {
   view: View
+  trend?: TrendOptions
   source: Source
   scanId?: string
   tab: Status
@@ -126,7 +133,7 @@ function recentScans() {
 }
 
 function listView(): View {
-  return views.find(([name]) => location.hash === '#' + name)?.[0] ?? 'discover'
+  return views.find(([name]) => (!showcase || name !== 'trends') && location.hash === '#' + name)?.[0] ?? 'discover'
 }
 
 function savedList(owner: string): ListState | undefined {
@@ -166,6 +173,8 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   )
   const [feedTab, changeFeedTab] = useState<ListState['feedTab']>(start?.feedTab ?? 'all')
   const [view, setView] = useState<View>(listView)
+  const [trend, setTrend] = useState<TrendOptions>(() =>
+    start?.trend ?? { days: 7, metric: 'issues', multi: true })
   const [tab, setTab] = useState<Status>(() => {
     if (start) return start.tab
     if (mode === 'scan' && last)
@@ -174,7 +183,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   })
   const [query, setQuery] = useState(start?.query ?? '')
   const [repo, setRepo] = useState(start?.repo ?? '')
-  const [filters, setFilters] = useState(start?.filters ?? defaultFilters)
+  const [filters, setFilters] = useState({ ...defaultFilters, ...start?.filters })
   const [sort, setSort] = useState(start?.sort ?? (mode === 'home' ? 'mixed' : 'rank'))
   const [currentPage, setPage] = useState(start?.page ?? 0)
   const [selected, setSelected] = useState(start?.selected ?? '')
@@ -194,7 +203,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   const { notes, update: setNotes, failed: noteError, conflict } = sync
   const { skills, failed: skillError } = data
   const status = noteError ? 'error' : sync.cloudStatus
-  const discovery = useDiscovery(mode === 'home', skills)
+  const discovery = useDiscovery(mode === 'home' && view !== 'trends', skills)
   const tasks = activeTasks(notes)
   const profile = {
     experience: data.experience,
@@ -228,7 +237,21 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
         .map((n) => n.issue)
   const collection = useResolvedLanguages(sourceIssues)
   const repos = Array.from(new Map(collection.map((i) => [i.repo, i])).values())
-  const matches = filterIssues(collection, query, repo, filters)
+  const byStars = !!(filters.minStars || filters.maxStars)
+  const needStars = (byStars || sort === 'stars') && !section && !review && !unresolved &&
+    (discover || view === 'saved' || view === 'drafts')
+  const stars = useStarCounts(collection.filter((i) => !i.demo).map((i) => i.repo), needStars)
+  function starCount(i: Issue) {
+    if (!needStars) return undefined
+    if (i.demo) return i.repo.endsWith('/python-sdk') ? 12500 : 1600
+    return stars.counts[i.repo.toLowerCase()]
+  }
+  const matches = filterIssues(collection, query, repo, filters).filter((i) => {
+    if (!byStars) return true
+    const n = starCount(i)
+    return n !== undefined && (!filters.minStars || n >= +filters.minStars) &&
+      (!filters.maxStars || n <= +filters.maxStars)
+  })
   const feedTabs = [
     ['all', '为你推荐', (i: Issue) => !!i],
     ['new', '新手友好', (i: Issue) => i.labels.some((l) => /good first|beginner/i.test(l))],
@@ -243,7 +266,9 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     home && sort === 'mixed'
       ? batchOrder(candidates, rank, batch, issueId)
       : candidates.sort((a, b) =>
-          sort === 'recent'
+          sort === 'stars'
+            ? (starCount(b) ?? -1) - (starCount(a) ?? -1) || rank(b) - rank(a)
+            : sort === 'recent'
             ? Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
             : sort === 'comments'
               ? b.comments - a.comments
@@ -261,9 +286,9 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     ? Math.floor(selectedIndex / pageSize)
     : Math.max(0, Math.min(currentPage, Math.ceil(ranked.length / pageSize) - 1))
   const issue = ranked[selectedIndex] ?? ranked[page * pageSize]
-  const focus = review ?? (unresolved || view === 'records' || view === 'progress' ? undefined : issue)
+  const focus = review ?? (unresolved || view === 'trends' || view === 'records' || view === 'progress' ? undefined : issue)
   const nav = section ? 'space' : review || unresolved ? 'progress' : view
-  const activeFilters = Object.values(filters).filter(Boolean).length
+  const activeFilters = [filters.label, filters.language, filters.unassigned, filters.withoutPR, byStars].filter(Boolean).length
 
   useEffect(() => {
     document.title =
@@ -279,6 +304,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   }, [view, review, section, unresolved])
   function restoreList(list: ListState) {
     setView(list.view)
+    if (list.trend) setTrend(list.trend)
     const snapshot = recent.get(list.scanId)
     if (list.scanId && !snapshot) {
       setSource('home')
@@ -295,7 +321,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     setSelected(list.selected)
     setExpanded(list.expanded)
     setOrder(list.order)
-    setFilters(list.filters)
+    setFilters({ ...defaultFilters, ...list.filters })
     setRepo(list.repo)
     setQuery(list.query)
     setSort(list.sort)
@@ -379,7 +405,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     // Evidence can move a pending issue to a different category while opening it.
     const target = discover && results?.issues.find((i) => issueId(i) === id)
     const list: ListState = {
-      view, source, tab: target ? category(target) : tab, feedTab, batch, selected: id, expanded, order, filters, repo, query, sort,
+      view, source, trend, tab: target ? category(target) : tab, feedTab, batch, selected: id, expanded, order, filters, repo, query, sort,
       scanId: discover && results ? recent.remember(results) : undefined,
       page: home && !discovery.feed ? currentPage : page, y: restoreY.current ?? window.scrollY,
     }
@@ -397,7 +423,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
       window.clearTimeout(timeout)
       window.removeEventListener('pagehide', save)
     }
-  }, [view, section, review, unresolved, source, scan, tab, feedTab, batch, selected, expanded, order, filters, repo, query, sort, page])
+  }, [view, section, review, unresolved, source, scan, trend, tab, feedTab, batch, selected, expanded, order, filters, repo, query, sort, page])
   function personal(target: PersonalSection = 'profile') {
     pending.current?.abort()
     rememberList()
@@ -450,7 +476,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     const previous = notes[issueId(i)]
     if (previous) return previous.via ?? previous.work?.via
     if (!discover) return undefined
-    return scan?.query ? 'search' : scan ? 'scan' : 'feed'
+    return scan?.fromTrends ? 'trends' : scan?.query ? 'search' : scan ? 'scan' : 'feed'
   }
 
   const onStatus: StatusListener = (i, thread) => {
@@ -602,9 +628,10 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     setSort('rank')
     toast(result ? `已载入 ${result.issues.length} 条 Issue` : '已返回演示数据')
   }
-  function showResults(result: SearchResult) {
+  function showResults(result: SearchResult, range?: StarRange) {
     if (window.innerWidth < 1010) setAgentOpen(false)
     showScan({ ...result, repo: '' })
+    if (range) setFilters({ ...defaultFilters, ...range })
   }
   function close() {
     setModal(null)
@@ -682,7 +709,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             ContribLens
           </button>
           <nav>
-            {views.map(([key, Icon, text]) => (
+            {views.filter(([key]) => !showcase || key !== 'trends').map(([key, Icon, text]) => (
               <button
                 key={key}
                 aria-label={text}
@@ -808,6 +835,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             />
           </div>
           <Workspace
+            committed={sync.committed}
             onStatus={onStatus}
             key={issueId(review)}
             stale={sync.stale === issueId(review) || conflict?.id === issueId(review)}
@@ -824,6 +852,11 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             toggle={() => save(review)}
             toast={toast}
           />
+        </Suspense>
+      ) : view === 'trends' ? (
+        <Suspense fallback={<main className="wrap waiting-feed" role="status">正在载入趋势…</main>}>
+          <Trends options={trend} change={setTrend}
+            open={(result) => showScan({ ...result, repo: '', fromTrends: true })} />
         </Suspense>
       ) : view === 'progress' ? (
         <Progress
@@ -934,6 +967,9 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             </div>
             {discover && !showcase && (
               <div className="feed-actions">
+                {scan?.fromTrends && (
+                  <button className="btn" onClick={() => navigate('trends')}><TrendingUp />返回趋势</button>
+                )}
                 {home ? (
                   <button className="btn" onClick={shuffle} disabled={ranked.length < 2}>
                     <Shuffle />
@@ -945,7 +981,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                     返回推荐
                   </button>
                 )}
-                {mode !== 'demo' && (
+                {mode !== 'demo' && !scan?.fromTrends && (
                   <button className="btn" onClick={() => switchSource('demo')}>
                     <GraduationCap />
                     演示练习
@@ -1039,7 +1075,23 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
               </button>
             </div>
           </div>
-          {issue ? (
+          {needStars && (
+            <div className="star-status" role="status">
+              <span>
+                {byStars && <strong>Star {filters.minStars || '0'} – {filters.maxStars || '不限'}</strong>}
+                {stars.loading ? '正在核实仓库 Star 数…' :
+                  stars.missing ? `${stars.missing} 个仓库的 Star 数未知，${byStars ? '已从筛选结果中排除' : '排在末尾'}。${stars.error}` :
+                  collection.some((i) => i.demo) ? '演示仓库使用示例 Star 数。' : '按已载入仓库的 Star 数统计。'}
+              </span>
+              {!!stars.missing && <button className="text-btn" onClick={stars.retry}>重试</button>}
+              <button className="text-btn" onClick={() => {
+                setFilters({ ...filters, minStars: '', maxStars: '' })
+                if (sort === 'stars') setSort(home ? 'mixed' : 'rank')
+                go()
+              }}>清除 Star 条件</button>
+            </div>
+          )}
+          {stars.loading ? null : issue ? (
             <div className="grid">
               <IssueList
                 profile={profile}
@@ -1064,6 +1116,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                   go()
                 }}
                 repos={repos}
+                starCount={starCount}
                 sort={sort}
                 setSort={(s) => {
                   setSort(s)
@@ -1118,7 +1171,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
               profile,
               skills,
               issues:
-                view === 'records' || view === 'progress'
+                view === 'trends' ? [] : view === 'records' || view === 'progress'
                   ? Object.values(notes)
                       .filter((n) => n.work)
                       .map((n) => n.issue)

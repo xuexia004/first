@@ -114,7 +114,10 @@ export function useNotes(
     channel.current = bus
     if (bus) bus.onmessage = (event) => { if (typeof event.data === 'string') void sync(event.data) }
     function preventLoss(event: BeforeUnloadEvent) {
-      if (pending.current.size || unresolved.current.size) event.preventDefault()
+      if (pending.current.size || unresolved.current.size || writeErrors.current.size) {
+        event.preventDefault()
+        event.returnValue = true
+      }
     }
     if (stale && route !== '#review/' + encodeURIComponent(stale)) void sync(stale)
     window.addEventListener('beforeunload', preventLoss)

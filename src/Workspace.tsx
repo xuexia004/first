@@ -28,6 +28,7 @@ import { issueId, repoName, type Note } from './model'
 import type { Issue } from './types'
 
 type WorkspaceProps = {
+  committed: (id: string) => Promise<boolean>
   issue: Issue
   refresh: () => void
   onStatus: StatusListener
@@ -102,7 +103,7 @@ export function Workspace(props: WorkspaceProps) {
       </div>
       {step === 0 && <Review {...props} />}
       {step === 1 && <Investigation {...common} />}
-      {step === 2 && <Changes {...common} />}
+      {step === 2 && <Changes {...common} committed={props.committed} />}
       {step === 3 && <Verification {...common} />}
       {step === 4 && <PullRequest {...common} />}
       <div className="flow-footer">

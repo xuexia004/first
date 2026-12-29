@@ -12,7 +12,8 @@ import {
   progress,
   stages,
   states,
-  type Check,
+  checkFile,
+  modifiedFiles,
   type Context,
   type Example,
   type Source,
@@ -367,25 +368,15 @@ export function contributionTools(
     async (signal) => {
       const i = issue()
       const base = candidate ?? work
-      const next = edited ?? work.edited
-      if (!base.path || base.original === undefined || next === undefined || next === base.original) {
+      const next = edited ?? base.edited ?? base.original
+      if (!base.path || next === undefined || !modifiedFiles({ ...base, edited: next }).length) {
         findings.next = base.path ? 2 : 1
         return (
           '当前还没有改动。' +
           (i.demo ? '试试“演练修复与验证”。' : '选定文件后先记录修改前现象，并在编辑区修改文件。')
         )
       }
-      const check = await api<Check>(
-        'lab',
-        {
-          action: 'check',
-          path: base.path,
-          original: base.original,
-          edited: next,
-          example: i.demo ? i.number : undefined,
-        },
-        signal,
-      )
+      const check = await checkFile(i, base, next, signal)
       const failed = check.checks.filter((c) => !c.passed)
       if (failed.length) {
         delete findings.preview

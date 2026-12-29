@@ -17,7 +17,9 @@ export function generatePR(issue: Issue, work: Work) {
     issue.demo && '**Local simulation only.**',
     '## Summary',
     work.summary?.trim(),
-    path && 'File: ' + path,
+    check?.paths?.length
+      ? (check.paths.length > 1 ? 'Files: ' : 'File: ') + check.paths.join(', ')
+      : path && 'File: ' + path,
     check && `Patch: +${check.added} / -${check.removed} lines`,
     ref && 'Base commit: ' + ref,
     `Related to #${issue.number}`,

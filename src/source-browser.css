@@ -1,0 +1,105 @@
+.tree-browser {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.tree-browser .ref a,
+.tree-crumbs,
+.tree-crumbs span,
+.tree-pages {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.tree-browser .ref a {
+  margin-left: auto;
+  color: var(--accent);
+}
+.tree-crumbs {
+  flex-wrap: wrap;
+}
+.tree-crumbs span,
+.tree-crumbs button {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.tree-crumbs button {
+  padding: 3px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.tree-crumbs button:disabled {
+  color: var(--ink);
+  opacity: 1;
+}
+.tree-crumbs button:enabled:hover {
+  text-decoration: underline;
+}
+.tree-browser .paths {
+  max-height: 296px;
+}
+.tree-browser .paths button bdi {
+  flex: 1;
+  min-width: 0;
+}
+.tree-browser .paths button small {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.tree-browser .paths button:disabled {
+  opacity: 1;
+  background: none;
+  color: var(--muted);
+}
+.tree-browser .paths button:focus-visible {
+  outline-offset: -2px;
+}
+.tree-browser .paths .lucide-folder {
+  color: var(--accent);
+  fill: #fcead7;
+}
+.tree-pages {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.tree-pages button {
+  padding: 6px 0;
+}
+.tree-find.input {
+  gap: 5px;
+  padding: 0 6px 0 12px;
+}
+.tree-find.input button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+}
+.tree-find.input button:enabled:hover {
+  color: var(--accent);
+  background: var(--light);
+}
+.tree-find small {
+  white-space: nowrap;
+  color: var(--muted);
+}
+.tree-browser .paths svg,
+.tree-crumbs svg {
+  flex-shrink: 0;
+}
+@media (max-width: 859px) {
+  .tree-browser .paths button,
+  .tree-crumbs button,
+  .tree-pages button {
+    min-height: 40px;
+  }
+  .investigate-work .horizontal .btn {
+    padding-inline: 12px;
+  }
+}

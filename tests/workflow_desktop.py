@@ -5,6 +5,7 @@ Run after building with python tests/workflow_desktop.py [chromium] [dist].
 
 from pathlib import Path
 import sys
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -61,6 +62,16 @@ def exercise(p, fixture):
             row = p.locator(".evidence-list .disclosure").filter(has_text=heading)
             if row.get_attribute("aria-expanded") != "true":
                 row.click()
+            if heading == "负责人和关联 PR":
+                link = urlsplit(p.locator(".related-pulls a").get_attribute("href"))
+                assert link.hostname == "github.com" and link.path.endswith("/pulls")
+                assert parse_qs(link.query)["q"][0].endswith(" in:title,body,comments")
+                button("按关键词查找").click()
+                p.get_by_label("相关 PR 关键词").fill("retry client.py")
+                lookup = urlsplit(p.get_by_role("link", name="搜索开放 PR").get_attribute("href"))
+                assert lookup.path == link.path and lookup.hostname == "github.com"
+                assert parse_qs(lookup.query)["q"] == ['is:pr is:open "retry" "client.py" in:title,body']
+                button("按关键词查找").click()
             p.locator(".evidence input").check()
         expect(p.locator(".progress")).to_contain_text("3 / 3")
 

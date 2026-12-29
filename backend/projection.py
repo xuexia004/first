@@ -152,7 +152,7 @@ class Work(Schema):
     evidenceAlert: Literal["changed", "closed", "unavailable"] | None = None
     archived: bool | None = None
     startedAt: Name | None = None
-    via: Literal["feed", "search", "scan", "demo"] | None = None
+    via: Literal["feed", "search", "scan", "demo", "trends"] | None = None
     step: int | None = Field(default=None, ge=0, le=4)
     touched: Name | None = None
     summary: str | None = None
@@ -162,7 +162,7 @@ class Work(Schema):
 class Note(Schema):
     issue: Issue
     saved: bool | None = None
-    via: Literal["feed", "search", "scan", "demo"] | None = None
+    via: Literal["feed", "search", "scan", "demo", "trends"] | None = None
     draft: str | None = None
     verified: list[Annotated[int, Field(ge=0, le=2)]] | None = Field(default=None, max_length=3)
     work: Work | None = None

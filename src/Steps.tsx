@@ -12,6 +12,7 @@ import {
   FileCode2,
   FileSearch,
   FlaskConical,
+  FolderTree,
   GitBranch,
   GitCompare,
   LoaderCircle,
@@ -24,6 +25,9 @@ import {
 import {
   api,
   checkFile,
+  modifiedFiles,
+  workFiles,
+  switchFile,
   editRun,
   resetRun,
   saveFile,
@@ -33,6 +37,8 @@ import {
   type StepProps,
   type Work,
 } from './workflow'
+import { issueId } from './model'
+import { CodeLines, DirectoryList, type Directory, type Revision } from './SourceBrowser'
 
 function useJob() {
   const [busy, setBusy] = useState('')
@@ -109,28 +115,33 @@ function Missing({ text, action, onClick }: { text: string; action: string; onCl
 
 const exampleGuide =
   '演示仓库的贡献约定\n\n请将本次修改限制在一份文档中，写清预期行为与可照做的示例。\n提交前运行内置文档检查，核实结果并检查 diff。\n\n仅适用于本地演练，不代表上游项目的贡献规范。'
-export function Investigation({ issue, work: w, update, toast }: StepProps) {
+export function Investigation({ issue, work: w, update, toast, stale }: StepProps) {
   const { busy, run, status } = useJob()
   const [tree, setTree] = useState<Context>()
-  const [preview, setPreview] = useState<Source>()
+  const [directory, setDirectory] = useState<Directory>()
+  const past = useRef(new Map<string, Directory>())
+  const [preview, setPreview] = useState<Source & Partial<Revision>>()
   const [query, setQuery] = useState('')
   const [range, setRange] = useState<number | undefined>(w.sourceLine)
-  const sourceBox = useRef<HTMLDivElement>(null)
+  const caption = useRef<HTMLDivElement>(null)
+  const [confirm, setConfirm] = useState(false)
   useEffect(() => {
     setRange(w.sourceLine)
     setPreview(undefined)
-    const box = sourceBox.current
-    const line = box && w.sourceLine ? box.children[w.sourceLine - 1] : null
-    if (box && line)
-      box.scrollTop += line.getBoundingClientRect().top - box.getBoundingClientRect().top - 48
-  }, [w.path, w.sourceLine])
-  const [confirm, setConfirm] = useState(false)
+    setConfirm(false)
+    setDirectory((dir) => w.ref && dir?.ref !== w.ref ? undefined : dir)
+  }, [w.path, w.ref, w.sourceLine])
+  useEffect(() => {
+    if (preview && window.matchMedia('(max-width: 859px)').matches)
+      caption.current?.scrollIntoView({ block: 'center' })
+  }, [preview])
   const [limit, setLimit] = useState(35)
   const file: Source | undefined =
     preview ?? (w.path ? { path: w.path, content: w.original ?? '', url: w.url ?? '' } : undefined)
   const paths = tree?.paths.filter((p) => p.toLowerCase().includes(query.trim().toLowerCase())) ?? []
-  const target = preview && (preview.path !== w.path || tree?.ref !== w.ref)
+  const target = preview && (preview.path !== w.path || preview.ref !== w.ref)
   const guide = issue.demo ? 'CONTRIBUTING.md' : tree?.guide
+  const returnToResults = !!(tree && directory)
   function load() {
     if (issue.demo) {
       run(
@@ -159,46 +170,86 @@ export function Investigation({ issue, work: w, update, toast }: StepProps) {
           ),
         (t) => {
           setTree(t)
+          setDirectory(undefined)
           setPreview(undefined)
           setQuery('')
+          setLimit(35)
           setRange(undefined)
           setConfirm(false)
         },
       )
     }
   }
-  function read(path: string) {
+  function browse(path: string) {
+    // A chosen file owns its baseline, even after a new related-file search.
+    const ref = w.ref || directory?.ref || tree?.ref || ''
     setConfirm(false)
-    setRange(undefined)
+    run(
+      '读取目录',
+      async () => {
+        const cached = past.current.get(ref + ':' + path)
+        if (cached) return cached
+        const dir = await api<Directory>('tree?' + new URLSearchParams({ repo: issue.repo, ref, path }))
+        if (dir.path !== path || (ref && dir.ref !== ref) || !/^[a-f0-9]{40}$/i.test(dir.ref))
+          throw Error('目录版本不匹配，请重试。')
+        return dir
+      },
+      (dir) => {
+        // Small per-workspace cache for going back up the tree. Never persist repository data.
+        const key = dir.ref + ':' + dir.path
+        past.current.delete(key)
+        past.current.set(key, dir)
+        if (past.current.size > 8) past.current.delete(past.current.keys().next().value!)
+        setDirectory(dir)
+      },
+    )
+  }
+  function read(path: string, revision: Revision | undefined = tree) {
+    setConfirm(false)
     if (issue.demo) {
+      setRange(undefined)
       setPreview(path === guide ? { path, content: exampleGuide, url: '' } : undefined)
-    } else if (tree) {
+    } else if (revision) {
+      const { ref, branch } = revision
       run(
         '读取文件',
-        () => api<Source>('file?' + new URLSearchParams({ repo: issue.repo, path, ref: tree.ref })),
-        setPreview,
+        () => api<Source>('file?' + new URLSearchParams({ repo: issue.repo, path, ref })),
+        (source) => {
+          setRange(undefined)
+          setPreview({ ...source, ref, branch: w.ref === ref && w.branch ? w.branch : branch })
+        },
       )
     }
   }
+  const selectedFiles = workFiles(w)
+  const savedFile = selectedFiles.find((f) => f.path === preview?.path)
+  function keepAndSwitch() {
+    if (!preview || !w.ref || preview.ref !== w.ref || stale) return
+    if (!savedFile && selectedFiles.length >= 8) return
+    update(switchFile(w, savedFile ?? {
+      path: preview.path, original: preview.content, url: preview.url, sourceLine: range,
+    }))
+    setConfirm(false)
+    setPreview(undefined)
+    toast(savedFile ? '已切换编辑文件' : '已加入修改列表，原改动已保留')
+  }
   function useFile() {
-    if (!preview || !tree) return
-    if (
-      w.path &&
-      (w.edited !== undefined || w.summary?.trim() || w.before?.trim() || w.command?.trim()) &&
-      !confirm
-    ) {
+    if (!preview?.ref || !preview.branch || stale) return
+    if (w.path && !confirm) {
       setConfirm(true)
       return
     }
     update({
       ...resetRun,
-      branch: tree.branch,
-      ref: tree.ref,
+      otherFiles: undefined,
+      branch: preview.branch,
+      ref: preview.ref,
       path: preview.path,
-      sourceLine: undefined,
+      sourceLine: range,
       original: preview.content,
       url: preview.url,
       edited: undefined,
+      suggested: undefined,
       command: undefined,
       before: undefined,
       summary: w.path ? undefined : w.summary,
@@ -213,25 +264,44 @@ export function Investigation({ issue, work: w, update, toast }: StepProps) {
         <p className="explain">
           {issue.demo
             ? '这里使用独立的文档练习，示例代码和规则均为虚构。'
-            : '按 Issue 提到的文件、标题和正文关键词排列候选路径。选择一个文件作为修改目标。'}
+            : '按 Issue 查找相关文件，或逐层浏览目录。预览不会修改当前工作文件。'}
         </p>
         <div className="horizontal">
           {(!issue.demo || !w.path) && (
-            <button className="btn primary" disabled={busy} onClick={load}>
+            <button
+              className="btn primary"
+              disabled={busy}
+              onClick={() => returnToResults ? setDirectory(undefined) : load()}
+            >
               <Search />
-              {issue.demo ? '载入演示文件' : tree ? '重新调查' : '查找相关源码'}
+              {issue.demo ? '载入演示文件' : returnToResults ? '相关文件' : tree ? '重新调查' : '查找相关源码'}
             </button>
           )}
-          {guide && (tree || w.path) && (
+          {!issue.demo && !directory && (
+            <button className="btn" disabled={busy} onClick={() => browse('')}>
+              <FolderTree />浏览目录
+            </button>
+          )}
+          {guide && (tree || w.path) && (!directory || directory.ref === tree?.ref) && (
             <button className="btn" disabled={busy} onClick={() => read(guide)}>
               <BookOpen />
               贡献指南
             </button>
           )}
-          {tree && !guide && <small>未找到贡献指南</small>}
+          {tree && !guide && !directory && <small>候选中未找到贡献指南</small>}
         </div>
         {status}
-        {tree && (
+        {directory ? (
+          <DirectoryList
+            key={directory.ref + ':' + directory.path}
+            directory={directory}
+            repo={issue.repo}
+            busy={busy}
+            selected={(preview?.ref ?? w.ref) === directory.ref ? file?.path : undefined}
+            visit={browse}
+            read={(path) => read(path, directory)}
+          />
+        ) : tree && (
           <>
             <p className="ref">
               <GitBranch size={15} />
@@ -275,6 +345,7 @@ export function Investigation({ issue, work: w, update, toast }: StepProps) {
           <div className="chosen-summary">
             <button
               className="text-btn"
+              disabled={busy}
               onClick={() => {
                 setPreview(undefined)
                 setConfirm(false)
@@ -292,7 +363,10 @@ export function Investigation({ issue, work: w, update, toast }: StepProps) {
           <textarea
             value={w.summary ?? ''}
             disabled={busy}
-            onChange={(e) => update({ summary: e.target.value })}
+            onChange={(e) => {
+              setConfirm(false)
+              update({ summary: e.target.value })
+            }}
             placeholder="说明根因或缺口、影响范围和计划修改的内容。此处将写入 PR，建议使用英文。"
           />
         </label>
@@ -310,21 +384,21 @@ export function Investigation({ issue, work: w, update, toast }: StepProps) {
       >
         {file ? (
           <>
-            <div className="code-caption">{file.path}</div>
-            <div className="source-lines" key={file.path} ref={sourceBox}>
-              {file.content.split('\n').map((line, i) => (
-                <div key={i} className={range === i + 1 ? 'highlight-line' : ''}>
-                  <button title="选中行" onClick={() => setRange(i + 1)}>
-                    {i + 1}
-                  </button>
-                  <code>{line}</code>
-                </div>
-              ))}
+            <div className="code-caption" ref={caption}>
+              <bdi>{file.path}</bdi>
+              {preview?.ref && ' · ' + preview.ref.slice(0, 9)}
             </div>
+            <CodeLines key={file.url || file.path} content={file.content} range={range} select={setRange} />
             {target && !issue.demo && (
               <div className="horizontal">
-                {confirm && <p className="error">切换文件会清除原改动、调查结论与测试记录。</p>}
-                <button className="btn primary" onClick={useFile} disabled={busy}>
+                {w.path && !confirm && w.ref === preview.ref && (
+                  savedFile || selectedFiles.length < 8 ?
+                  <button className="btn" onClick={keepAndSwitch} disabled={busy || stale}>
+                    {savedFile ? '继续编辑此文件' : '保留改动并添加文件'}
+                  </button> : <p className="explain">已达 8 个文件上限。</p>
+                )}
+                {confirm && <p className="error">更换目标会清除所有文件的改动、调查结论与测试记录。</p>}
+                <button className="btn primary" onClick={useFile} disabled={busy || stale}>
                   {confirm ? '确认更换文件' : '设为修改目标'}
                 </button>
                 {confirm && (
@@ -338,7 +412,7 @@ export function Investigation({ issue, work: w, update, toast }: StepProps) {
         ) : (
           <div className="stage-blank">
             <Braces size={31} />
-            <h3>在左侧选择文件</h3>
+            <h3>选择文件预览</h3>
             <p>
               {issue.demo
                 ? '载入样例后即可查看原始文档。'
@@ -431,9 +505,31 @@ function PreviousRun({ work, update }: Pick<StepProps, 'work' | 'update'>) {
   )
 }
 
-export function Changes(props: StepProps) {
-  const { issue, work: w, update, go, toast } = props
+type CommitCheck = (id: string) => Promise<boolean>
+
+function LocalSave({ work, id, committed, stale }: {
+  work: Work; id: string; committed: CommitCheck; stale?: boolean
+}) {
+  const [last, setLast] = useState<{ work: Work; ok: boolean }>()
+  useEffect(() => {
+    let live = true
+    void committed(id).then((ok) => {
+      if (live) setLast({ work, ok })
+    })
+    return () => { live = false }
+  }, [id, work, committed, stale])
+  // Only acknowledge this exact edit after all queued IndexedDB writes finish.
+  const state = stale ? 'conflict' : last?.work !== work ? 'pending' : last.ok ? 'saved' : 'failed'
+  return <small className="local-save" data-state={state}>
+    {state === 'saved' ? '已保存到本机' : state === 'pending' ? '保存中，请勿刷新' :
+      state === 'conflict' ? '有其他版本，请核对' : '未保存，请备份改动'}
+  </small>
+}
+
+export function Changes(props: StepProps & { committed: CommitCheck }) {
+  const { issue, work: w, update, go, toast, stale } = props
   const { busy, run, status } = useJob()
+  const [removePath, setRemovePath] = useState('')
   const [mode, setMode] = useState<'edit' | 'original' | 'diff'>('edit')
   const [model, setModel] = useState('')
   const [proposal, setProposal] = useState<{ edited: string; summary: string }>()
@@ -447,7 +543,10 @@ export function Changes(props: StepProps) {
   if (w.original === undefined || !w.path)
     return <Missing text="先锁定要修改的文件" action="源码调查" onClick={() => go(1)} />
   const edited = w.edited ?? w.original
+  const files = workFiles(w)
+  const changes = modifiedFiles(w).length
   function edit(text: string, summary = w.summary) {
+    setRemovePath('')
     update({ ...resetRun, edited: text, summary })
     setConfirm(false)
     setMode('edit')
@@ -544,6 +643,47 @@ export function Changes(props: StepProps) {
           </span>
         }
       >
+        {!issue.demo && (
+          <div className="patch-files">
+            <div className="horizontal">
+              <strong>{changes} / {files.length} 个文件有改动</strong>
+              <LocalSave id={issueId(issue)} work={w} committed={props.committed} stale={stale} />
+              <button className="text-btn" disabled={busy} onClick={() => go(1)}>添加或查看文件</button>
+            </div>
+            {files.length > 1 && <div className="patch-paths">
+              {files.map((file) => <button key={file.path} disabled={busy || stale}
+                aria-pressed={file.path === w.path} onClick={() => {
+                  setProposal(undefined)
+                  setConfirm(false)
+                  setMode('edit')
+                  setRemovePath('')
+                  if (file.path !== w.path) update(switchFile(w, file))
+                }}>
+                  {file.edited !== undefined && file.edited !== file.original ? '● ' : ''}{file.path}
+                </button>)}
+            </div>}
+          </div>
+        )}
+        {files.length > 1 && (
+          <div className="horizontal">
+            {removePath === w.path ? (
+              <>
+                <span className="error">移出后会清除该文件的改动和本轮检查结果。</span>
+                <button className="text-btn" disabled={busy || stale} onClick={() => {
+                  update({ ...resetRun, ...switchFile(w, files[1]), otherFiles: files.slice(2) })
+                  setMode('edit')
+                  setRemovePath('')
+                  setProposal(undefined)
+                }}>确认移出</button>
+                <button className="text-btn" onClick={() => setRemovePath('')}>取消</button>
+              </>
+            ) : (
+              <button className="text-btn" disabled={busy || stale} onClick={() => setRemovePath(w.path!)}>
+                移出当前文件
+              </button>
+            )}
+          </div>
+        )}
         <div className="subtabs">
           <button aria-pressed={mode === 'original'} onClick={() => setMode('original')}>
             原文
@@ -581,7 +721,7 @@ export function Changes(props: StepProps) {
           </p>
         )}
         {!issue.demo && (
-          <p className="explain">检查会把原文和修改稿发往当前服务。请先移除密钥及私人数据。</p>
+          <p className="explain">检查会把所有已改文件的原文和修改稿发往当前服务。请先移除密钥及私人数据。</p>
         )}
         <div className="horizontal">
           {w.check?.patch && (
@@ -590,7 +730,7 @@ export function Changes(props: StepProps) {
               下载补丁
             </button>
           )}
-          <button className="btn primary" disabled={busy || edited === w.original} onClick={test}>
+          <button className="btn primary" disabled={busy || !changes} onClick={test}>
             <GitCompare />
             生成补丁并检查
           </button>

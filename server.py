@@ -56,7 +56,7 @@ class GitHub:
             headers={
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
-                "User-Agent": "ContribLens/0.5",
+                "User-Agent": "ContribLens/0.6",
             },
         )
         try:
@@ -192,10 +192,11 @@ def investigate(kind, repo, *, number=None, ref="", path=""):
     """Shared, read-only API for the browser and MCP clients."""
     if not valid_repo(repo):
         raise ScanError(400, "请按 owner/repo 格式输入 GitHub 仓库名。")
-    if kind == "file":
-        if not isinstance(ref, str) or not investigation.SHA.fullmatch(ref):
+    if kind in ("file", "tree"):
+        root = kind == "tree" and path == ""
+        if not isinstance(ref, str) or not (investigation.SHA.fullmatch(ref) or (root and not ref)):
             raise ScanError(400, "请提供完整的 40 位提交 SHA。")
-        if not investigation.valid_path(path):
+        if not root and not investigation.valid_path(path):
             raise ScanError(400, "请提供有效的仓库相对文件路径。")
     elif kind in ("context", "pr"):
         if not re.fullmatch(r"[1-9][0-9]{0,9}", str(number)):
@@ -214,6 +215,8 @@ def investigate(kind, repo, *, number=None, ref="", path=""):
         repo = meta["full_name"]
         if kind == "context":
             return investigation.context(client, repo, meta, number)
+        if kind == "tree":
+            return investigation.directory(client, repo, meta, ref, path)
         if kind == "file":
             return investigation.source_file(client, repo, ref, path)
         return investigation.pull_request(client, repo, number)
@@ -319,17 +322,20 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self.send_json(400, {"error": str(exc)})
             return
-        if request.path in ("/api/search", "/api/evidence", "/api/discover", "/api/repository", "/api/issue-status"):
+        if request.path in ("/api/search", "/api/evidence", "/api/discover", "/api/trends", "/api/repo-stars", "/api/star-repos", "/api/repository", "/api/issue-status"):
             if self.command != "GET":
                 self.send_json(405, {"error": "仅支持 GET 请求。"})
                 return
             # Import after startup: both modules use the GitHub client in this file.
-            from backend import discovery
+            from backend import discovery, stars, trends
             from github_search import evidence, search
             action, required, optional = {
                 "/api/search": (lambda q: search(q), {"q"}, set()),
                 "/api/evidence": (evidence, {"repo", "number"}, set()),
                 "/api/discover": (discovery.discover, set(), {"language"}),
+                "/api/trends": (trends.trends, set(), {"days", "metric"}),
+                "/api/repo-stars": (stars.repo_stars, {"repos"}, set()),
+                "/api/star-repos": (stars.search_repos, set(), {"minStars", "maxStars", "language"}),
                 "/api/repository": (discovery.repository, {"repo"}, set()),
                 "/api/issue-status": (discovery.issue_status, {"repo", "number"}, {"page"}),
             }[request.path]
@@ -351,13 +357,13 @@ class Handler(BaseHTTPRequestHandler):
                 slot.release()
             self.send_json(status, result)
             return
-        if request.path in ("/api/context", "/api/file", "/api/pr"):
+        if request.path in ("/api/context", "/api/file", "/api/tree", "/api/pr"):
             if self.command != "GET":
                 self.send_json(405, {"error": "仅支持 GET 请求。"})
                 return
             kind = request.path.removeprefix("/api/")
             params = parse_qs(request.query, keep_blank_values=True)
-            keys = {"repo", "ref", "path"} if kind == "file" else {"repo", "number"}
+            keys = {"repo", "ref", "path"} if kind in ("file", "tree") else {"repo", "number"}
             if params.keys() != keys or any(len(values) != 1 for values in params.values()):
                 self.send_json(400, {"error": "查询参数缺失、重复或不受支持。"})
                 return
