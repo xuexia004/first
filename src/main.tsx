@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Bookmark,
@@ -333,7 +333,8 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     setPage(list.page)
     restoreY.current = list.y
   }
-  useEffect(() => {
+  // The browser can go Forward as soon as the restored list is painted.
+  useLayoutEffect(() => {
     function syncRoute() {
       pending.current?.abort()
       setModal(null)
@@ -420,7 +421,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     history.replaceState({ owner, list }, '')
   }
   // Persist list state in the history entry, never in shareable URLs or other users' local storage.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (review || section || unresolved) return
     const save = () => rememberList()
     if (discover && scan && !history.state?.list?.scanId) save()

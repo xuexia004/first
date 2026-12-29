@@ -72,13 +72,15 @@ def exercise(page, fixture):
     # Two searches share a URL. Back and Forward must recover the correct result set.
     search(1)
     search(2)
-    page.go_back()
-    expect(titles).to_have_text(['Trace sample 1'])
-    expect(page.locator('.query-edit')).to_have_text('repo:fixture/project-1')
-    page.reload()
-    expect(titles).to_have_text(['Trace sample 1'])
-    page.go_forward()
-    expect(titles).to_have_text(['Trace sample 2'])
+    # Repeated reloads exercise the first paint before a Forward navigation.
+    for _ in range(3):
+        page.go_back()
+        expect(titles).to_have_text(['Trace sample 1'])
+        expect(page.locator('.query-edit')).to_have_text('repo:fixture/project-1')
+        page.reload()
+        expect(titles).to_have_text(['Trace sample 1'])
+        page.go_forward()
+        expect(titles).to_have_text(['Trace sample 2'])
     assert 'Truncated search result' not in page.evaluate('JSON.stringify(history.state)')
     page.locator('.issue').first.click()
     click('核实并进入工作区')
