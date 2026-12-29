@@ -86,6 +86,9 @@ class Offline:
 
     def __call__(self, route):
         request = route.request
+        if request.url == ORIGIN + "/api/agent":
+            from offline_agent import respond
+            return respond(route)
         if request.method == "GET" and request.url.startswith(ORIGIN + "/"):
             parsed = urlsplit(request.url)
             if not parsed.path.startswith("/api/"):
@@ -102,6 +105,8 @@ class Offline:
         route.abort()
 
     def api(self, path, params):
+        if path == "/api/news":
+            return {"items": [], "sources": []}
         if path == "/api/session":
             return {"configured": False, "user": None}
         if path == "/api/discover":

@@ -22,6 +22,7 @@ test('note projection excludes local source, patches, command history, logs and 
       check: { patch: 'private', paths: ['private', 'private.py'] }, before: 'private', after: 'private', outcome: 'pass',
       pr: {
         title: 'contribution', body: 'published body', previousBody: 'private', memo: 'follow up',
+        localReview: { sourceTitle: 'contribution', sourceBody: 'published body', titleZh: '仅本地', bodyZh: 'private' },
         bodyBasis: { summary: 'summary', verification: 'Verification', run: 1, future: 'private' },
         tracked: { number: 1, title: 'title', state: 'open', comments: 1, url: '', updatedAt: '', token: 'private' },
       },
@@ -41,6 +42,7 @@ test('note projection excludes local source, patches, command history, logs and 
   assert.deepEqual(merged?.work?.check?.paths, local.work?.check?.paths)
   assert.equal(mergeNote(undefined, next)?.work?.otherFiles, undefined)
   assert.equal(merged?.work?.pr?.previousBody, 'private')
+  assert.equal(merged?.work?.pr?.localReview?.titleZh, '仅本地')
   assert.deepEqual(projectNote(merged), next)
   assert.equal(mergeNote(undefined, next)?.work?.outcome, undefined)
 })

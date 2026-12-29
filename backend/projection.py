@@ -45,6 +45,7 @@ class Turn(Schema):
     q: str = Field(max_length=1200)
     answer: str = Field(max_length=32768)
     mode: Name
+    context: Name | None = None
 
 
 class Conversation(Schema):
@@ -160,6 +161,7 @@ class Work(Schema):
 
 
 class Note(Schema):
+    activeDays: list[Annotated[str, Field(pattern=r"^\d{4}-\d{1,2}-\d{1,2}$")]] | None = Field(default=None, max_length=168)
     issue: Issue
     saved: bool | None = None
     via: Literal["feed", "search", "scan", "demo", "trends"] | None = None

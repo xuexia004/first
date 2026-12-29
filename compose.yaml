@@ -38,6 +38,15 @@ services:
       CONTRIBLENS_ANALYTICS_DB: /var/lib/contriblens/statistics/site.db
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-}
+      CONTRIBLENS_LLM_BASE_URL: ${CONTRIBLENS_LLM_BASE_URL:-}
+      CONTRIBLENS_LLM_MODEL: ${CONTRIBLENS_LLM_MODEL:-}
+      CONTRIBLENS_LLM_API_KEY: ${CONTRIBLENS_LLM_API_KEY:-}
     volumes:
       - statistics:/var/lib/contriblens/statistics
       - graphs:/var/lib/contriblens/graphs

@@ -285,3 +285,13 @@
 @media (prefers-reduced-motion: reduce) {
   .space-opt input::before { transition: none; }
 }
+.local-login {display:grid; gap:14px; max-width:460px; margin:20px 0 28px}
+.local-login .space-field {margin:0; display:grid; grid-template-columns:1fr; gap:6px}
+.local-login .space-field .input {width:100%}
+.local-login .btn {justify-self:start}
+.local-tabs {display:flex; align-items:center; gap:4px}
+.local-tabs h3 {margin-right:auto}
+.local-tabs button {padding:6px 15px; border-radius:20px; color:var(--muted)}
+.local-tabs button[aria-pressed=true] {background:var(--light);color:var(--accent-dark);font-weight:700}
+
+.space-setup summary {cursor: pointer; font-weight: 600; color: var(--ink)}

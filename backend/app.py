@@ -2,6 +2,9 @@
 import argparse
 import asyncio
 import json
+import logging
+import os
+from pathlib import Path
 from contextlib import asynccontextmanager, contextmanager
 
 import uvicorn
@@ -15,6 +18,7 @@ import github_search
 import lab
 import server
 from backend import codegraph, discovery, stars, trends
+from backend.bulletins import Bulletins
 from backend.accounts import install_accounts
 from backend.guard import PublicGZip, SiteFiles, install_guard
 from backend.site import install_site
@@ -23,9 +27,27 @@ from investigation import ScanError
 
 @asynccontextmanager
 async def lifespan(app):
+    cleanup = getattr(app.state, "fork_cleanup", None)
+    stop = asyncio.Event()
+
+    async def watch():
+        while not stop.is_set():
+            try:
+                await run_in_threadpool(cleanup.poll)
+            except Exception:
+                logging.warning("Fork cleanup check unavailable. No automatic retry of deletion.")
+            try:
+                await asyncio.wait_for(stop.wait(), 60)
+            except TimeoutError:
+                pass
+
+    task = asyncio.create_task(watch()) if cleanup else None
     try:
         yield
     finally:
+        stop.set()
+        if task:
+            await task
         engine = getattr(app.state, "account_engine", None)
         if engine is not None:
             await run_in_threadpool(engine.dispose)
@@ -70,8 +92,9 @@ async def payload(request, path):
         raise ScanError(400, "请求正文必须是 JSON 对象。")
     allowed = {
         "/api/graph": {"repo", "ref", "action", "terms", "id"},
-        "/api/agent": {"messages", "context", "tools"},
-        "/api/assistant": {"title", "description", "path", "original"},
+        "/api/agent": {"messages", "context", "tools", "provider"},
+        "/api/pr-draft": {"mode", "title", "summary", "path", "body", "provider"},
+        "/api/assistant": {"title", "description", "path", "original", "provider"},
         "/api/lab": ({"action", "title", "number"} if data.get("action") == "example"
                      else {"action", "path", "original", "edited", "example"}),
     }
@@ -88,9 +111,22 @@ async def payload(request, path):
     return data
 
 
-def create_app():
+def create_app(local_dir=None):
     app = FastAPI(lifespan=lifespan, docs_url=None, openapi_url=None, redoc_url=None)
-    install_accounts(app)
+    install_accounts(app, local_dir)
+    feeds = Bulletins(local_dir)
+
+    @app.get("/api/news")
+    def news(topic: str):
+        return feeds.read(topic)
+
+    @app.get("/api/repositories")
+    def repositories(request: Request):
+        params = request.query_params
+        if not set(params) <= {"q", "language", "topic", "stars", "sort", "page"} or len(params.multi_items()) != len(params):
+            raise ScanError(400, "仓库检索参数无效。")
+        with capacity(server.SCAN_SLOT):
+            return discovery.search_repositories(**params)
 
     @app.exception_handler(ScanError)
     async def scan_error(_, exc):
@@ -110,10 +146,12 @@ def create_app():
     @app.post("/api/graph")
     @app.post("/api/lab")
     @app.post("/api/agent")
+    @app.post("/api/pr-draft")
     @app.post("/api/assistant")
     async def execute(request: Request):
         path = request.scope["route"].path
         action = {"/api/agent": assistant_local.chat, "/api/assistant": assistant_local.propose,
+                  "/api/pr-draft": assistant_local.pr_draft,
                   "/api/lab": lab.run_lab, "/api/graph": codegraph.graph}[path]
         with capacity(server.POST_SLOTS[path]):
             data = await payload(request, path)
@@ -185,6 +223,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=3000)
+    parser.add_argument("--data-dir", type=Path, help="Local workspace storage for loopback installations")
+    parser.add_argument("--deepseek", action="store_true",
+                        help="Also enable a DeepSeek key configured for the official Anthropic-compatible endpoint")
     args = parser.parse_args()
+    if args.deepseek and not os.getenv("DEEPSEEK_API_KEY"):
+        if os.getenv("ANTHROPIC_BASE_URL", "").rstrip("/") == "https://api.deepseek.com/anthropic":
+            os.environ["DEEPSEEK_API_KEY"] = os.getenv("ANTHROPIC_AUTH_TOKEN", "")
+    local_dir = None
+    if args.host in ("127.0.0.1", "localhost", "::1") and not os.getenv("APP_ORIGIN", "").startswith("https://"):
+        base = Path(os.getenv("LOCALAPPDATA") or Path.home() / ".local" / "share")
+        local_dir = (args.data_dir or base / "ContribLens").resolve()
+        if local_dir.is_relative_to(server.DIST.resolve()):
+            parser.error("Data directory must be outside the static site")
+        os.environ.setdefault("APP_ORIGIN", f"http://{'[::1]' if args.host == '::1' else args.host}:{args.port}")
     # OAuth query parameters must stay out of logs.
-    uvicorn.run(create_app(), host=args.host, port=args.port, access_log=False, proxy_headers=False)
+    uvicorn.run(create_app(local_dir), host=args.host, port=args.port, access_log=False, proxy_headers=False)

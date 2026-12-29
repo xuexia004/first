@@ -1,3 +1,4 @@
+import { sourceIndex } from './sourceIndex'
 import type { Issue } from './types'
 import type { Note } from './model'
 import { assignees, pullRequests, score, excerpt } from './model'
@@ -6,6 +7,7 @@ import { searchIssues, issueQuery, personalQuery, type SearchResult } from './se
 import {
   api,
   changeTracking,
+  composePR,
   evidenceNotice,
   generatePR,
   prReminder,
@@ -35,6 +37,7 @@ export type Preview = {
   label: string
   confirmMessage?: string
   text?: string
+  chinese?: string
   change: Partial<Note>
 }
 export type Findings = {
@@ -92,7 +95,7 @@ export function guidedPlan(text: string) {
   return []
 }
 
-export function localPlanner(focus: Focus): Planner {
+export function apiPlanner(focus: Focus, provider: string): Planner {
   const { issue: i, skills, note } = focus
   const work = note?.work ?? {}
   // Exclude file contents, raw test logs, PR notes, and drafts from chat.
@@ -122,14 +125,14 @@ export function localPlanner(focus: Focus): Planner {
     pr: work.pr?.tracked?.state,
   }).slice(0, 10000)
   return (messages, tools, signal) =>
-    api('agent', { messages, context, tools }, AbortSignal.any([signal, AbortSignal.timeout(88000)]))
+    api('agent', { messages, context, tools, provider }, AbortSignal.any([signal, AbortSignal.timeout(88000)]))
 }
 
 export function contributionTools(
   focus: Focus,
   text: string,
   findings: Findings,
-  allowModel: boolean,
+  provider?: string,
 ): Task[] {
   const { skills, issues, note } = focus
   const work = note?.work ?? {}
@@ -254,7 +257,7 @@ export function contributionTools(
   async function investigate(signal: AbortSignal) {
     const i = await readIssue(signal)
     let extra = ''
-    if (work.path && work.original !== undefined) candidate = { ...work }
+    if (!i.demo && work.path && work.original !== undefined) candidate = { ...work }
     else if (i.demo) {
       const sample = await api<Example>(
         'lab',
@@ -262,10 +265,11 @@ export function contributionTools(
         signal,
       )
       candidate = {
+        ...work,
         ...sample,
         summary:
           i.number === 218
-            ? 'Document the default timeout and show how to override it in DemoClient.'
+            ? 'Explain the 30-second session read timeout, distinguish it from the HTTP connection timeout and show a 60-second override.'
             : 'Add reproduction steps and the expected result to the example documentation.',
       }
     } else {
@@ -300,20 +304,7 @@ export function contributionTools(
     }
     const path = candidate.path!
     const lines = candidate.original!.split('\n')
-    const terms = i.title.toLowerCase().match(/[a-z_]{4,}/g) ?? []
-    // Prefer a Markdown section named by the author to a broad title-word match.
-    const body = i.body.toLowerCase()
-    const heading = lines.findIndex((line) => {
-      const name = line.match(/^#{1,6}\s+(.+?)\s*$/)?.[1]
-      return !!name && name.length >= 4 && body.includes(name.toLowerCase())
-    })
-    const index =
-      heading >= 0
-        ? heading
-        : Math.max(
-            0,
-            lines.findIndex((l) => terms.some((t) => l.toLowerCase().includes(t))),
-          )
+    const index = sourceIndex(lines, i.title, i.body)
     candidate.sourceLine = index + 1
     const snippet = 'L' + (index + 1) + ' · ' + lines[index].trim().slice(0, 180)
     if (candidate.url) findings.source = { url: candidate.url, line: index + 1 }
@@ -347,11 +338,11 @@ export function contributionTools(
         summary = work.summary || candidate!.summary
       } else {
         if (!work.path || !work.original) throw Error('请先调查源码，确认要修改的目标文件。')
-        if (!allowModel)
-          throw Error('真实代码建议需要在助手中选择已配置的本机模型。也可以手动修改，再让我检查。')
+        if (!provider)
+          throw Error('请先在助手中选择已配置的模型 API，也可以手动修改后再检查。')
         const proposal = await api<{ edited: string; summary: string }>(
           'assistant',
-          { title: i.title, description: i.body, path: work.path, original: work.original },
+          { title: i.title, description: i.body, path: work.path, original: work.original, provider },
           signal,
         )
         edited = proposal.edited
@@ -373,7 +364,7 @@ export function contributionTools(
         findings.next = base.path ? 2 : 1
         return (
           '当前还没有改动。' +
-          (i.demo ? '试试“演练修复与验证”。' : '选定文件后先记录修改前现象，并在编辑区修改文件。')
+          (i.demo ? '先在“复现与修改”中采用示例修改。' : '选定文件后先记录修改前现象，并在编辑区修改文件。')
         )
       }
       const check = await checkFile(i, base, next, signal)
@@ -421,21 +412,24 @@ export function contributionTools(
       )
     },
   )
-  tool('prepare_pr', '整理 PR 与待办', '汇总修改与验证，预览 PR 草稿并列出缺口。', async () => {
-    const i = issue(),
-      pr = generatePR(i, work)
+  tool('prepare_pr', '准备 PR 草稿', '根据修改摘要生成 GitHub 英文稿和本地中文对照，列出缺口。', async (signal) => {
+    const i = issue()
     if (work.evidenceAlert) {
       findings.next = 0
       return evidenceNotice(i, work)
     }
     const done = progress(work, note?.verified ?? [], i)
     const todo = stages.slice(0, 4).filter((_, k) => !done[k])
+    const draft = provider && work.summary?.trim() ? await composePR(i, work, provider, signal) : undefined
+    const pr = draft ?? generatePR(i, work)
+    const review = draft?.localReview
     findings.preview = {
       label:
         work.pr?.body !== undefined || work.pr?.title !== undefined
           ? '替换本地 PR 草稿'
           : '查看 PR 草稿',
       text: pr.title + '\n\n' + pr.body,
+      chinese: review && review.titleZh + '\n\n' + review.bodyZh,
       change: {
         work: {
           step: 4,
@@ -444,6 +438,8 @@ export function contributionTools(
             title: undefined,
             body: undefined,
             bodyBasis: undefined,
+            localReview: undefined,
+            ...draft,
             previousBody: work.pr?.body ?? work.pr?.previousBody,
           },
         },
@@ -453,7 +449,9 @@ export function contributionTools(
       ? '提交准备尚缺 · ' + todo.join('、')
       : '请审阅变更、测试记录和目标分支。' +
           (work.outcome === 'skip' ? '测试已跳过，请在正文补充可公开的原因。' : '')
-    return prReminder(i) + advice
+    const result = review ? '已生成英文 PR 草稿和本地中文对照。' :
+      !work.summary?.trim() ? '请先补充修改摘要，当前仅展示模板。' : ''
+    return [result, prReminder(i), advice].filter(Boolean).join('\n')
   })
   tool('track_pr', '读取 PR 状态', '读取关联 PR 的状态和评论数量。', async (signal) => {
     const i = issue()

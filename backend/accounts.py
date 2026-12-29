@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from .github_setup import Registration
+from . import local_accounts
 from .models import BrowserSession, LoginAttempt, User, database_url
 from .projection import Change
 from .sync import apply_change, snapshot
@@ -103,14 +104,23 @@ class GitHub:
         return uid, login
 
 
-def install_accounts(app: FastAPI):
+def install_accounts(app: FastAPI, local_dir=None):
     """Missing configuration keeps the guest workspace available without a database."""
     settings = [os.getenv(name, "").strip() for name in (
         "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "APP_ORIGIN", "DATABASE_URL"
     )]
     provider = engine = registration = None
     directory = os.getenv("GITHUB_APP_SETUP_DIR", "").strip()
-    if all(settings) or (directory and all(settings[2:]) and not any(settings[:2])):
+    local = local_dir is not None and not settings[3] and not directory
+    if local:
+        engine = local_accounts.local_engine(local_dir)
+        if settings[2] and not any(settings[:2]):
+            stored = local_accounts.github_credentials(local_dir, settings[2])
+            if stored:
+                settings[:2] = stored
+        if all(settings[:3]):
+            provider = GitHub(*settings[:2], _configured_origin(settings[2]))
+    elif all(settings) or (directory and all(settings[2:]) and not any(settings[:2])):
         origin = _configured_origin(settings[2])
 
         def activate(credentials):
@@ -135,6 +145,9 @@ def install_accounts(app: FastAPI):
     cookie_base = ("__Host-" if secure else "") + "contriblens_"
     cookie_args = dict(httponly=True, secure=secure, samesite="lax", path="/")
     session_cookie, oauth_cookie = cookie_base + "session", cookie_base + "oauth"
+    if local:
+        session_cookie = "contriblens_local_session"
+        local_accounts.mount(app, engine, session_cookie, cookie_args, SESSION_TTL)
 
     @app.get("/api/auth/github")
     def login():
@@ -183,7 +196,9 @@ def install_accounts(app: FastAPI):
                 prior = request.cookies.get(session_cookie, "")
                 if TOKEN.fullmatch(prior):
                     db.execute(delete(BrowserSession).where(BrowserSession.digest == _digest(prior)))
-                db.execute(insert(User).values(github_id=uid, login=login_name).on_conflict_do_update(
+                from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+                upsert = sqlite_insert if local else insert
+                db.execute(upsert(User).values(github_id=uid, login=login_name).on_conflict_do_update(
                     index_elements=[User.github_id], set_={"login": login_name}
                 ))
                 db.add(BrowserSession(
@@ -197,16 +212,19 @@ def install_accounts(app: FastAPI):
         response.set_cookie(session_cookie, session, max_age=int(SESSION_TTL.total_seconds()), **cookie_args)
         return response
 
-    def authorized(request: Request, operation: Literal["session", "snapshot", "logout", "change"],
+    def authorized(request: Request, operation: Literal["session", "snapshot", "logout", "change", "fork"],
                    body: bytearray | None = None):
         raw = request.cookies.get(session_cookie, "")
         guest = _json({"configured": provider is not None, "user": None,
+                       **({"local": True} if local else {}),
                        **({"setup": True} if registration and not provider else {})})
         denied = guest if operation == "session" else _error(401, "登录已失效，请重新登录。")
         if not engine or not TOKEN.fullmatch(raw):
             return denied
         try:
             with Session(engine) as db, db.begin():
+                if local and request.method != "GET":
+                    db.connection().exec_driver_sql("BEGIN IMMEDIATE")
                 query = select(BrowserSession).where(
                     BrowserSession.digest == _digest(raw), BrowserSession.expires_at > func.now()
                 )
@@ -217,8 +235,10 @@ def install_accounts(app: FastAPI):
                     return denied
                 uid = session.owner_id
                 if operation == "session":
-                    return _json({"configured": True, "csrf": session.csrf,
-                                  "user": {"id": str(uid), "login": db.get(User, uid).login}})
+                    return _json({"configured": provider is not None, "csrf": session.csrf,
+                                  **({"local": True} if local else {}),
+                                  "user": {"id": str(uid) if uid > 0 else f"local-{-uid}",
+                                           "login": db.get(User, uid).login}})
                 token = request.headers.get("x-csrf-token", "")
                 if not secrets.compare_digest(token.encode(), session.csrf.encode()):
                     return _error(403, "登录身份已变化，请刷新页面。")
@@ -231,10 +251,13 @@ def install_accounts(app: FastAPI):
                     response.headers["ETag"] = tag
                     response.headers["Vary"] = "X-Omit-Conversations"
                     return response
-                if request.headers.get("origin") != provider.origin:
+                origin = str(request.base_url).rstrip("/") if local else provider.origin
+                if request.headers.get("origin") != origin:
                     return _error(403, "请求来源无效。")
                 if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
                     return _error(415, "请使用 JSON。")
+                if operation == "fork" and local:
+                    return uid, db.get(User, uid).login
                 if operation == "logout":
                     db.delete(session)
                     response = _json({"ok": True})
@@ -246,9 +269,15 @@ def install_accounts(app: FastAPI):
                 except ValidationError:
                     return _error(422, "同步内容或版本无效。")
                 status, data = apply_change(db, uid, change)
+                if local and uid > 0 and status == 200 and change.kind == "note":
+                    fork_cleanup.detach(db, uid, change.key, change.value)
                 return _json(data, status)
         except SQLAlchemyError:
             return _error(503, "账号服务暂不可用，请稍后重试。")
+
+    if local:
+        from . import fork_cleanup
+        fork_cleanup.mount(app, engine, lambda request: authorized(request, "fork"))
 
     @app.get("/api/session")
     def current_session(request: Request):

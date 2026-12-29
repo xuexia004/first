@@ -9,6 +9,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from functools import cache
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,7 +26,8 @@ REPOSITORY = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?/[a-zA-Z0
 SCAN_SLOT = threading.BoundedSemaphore(1)
 READ_SLOTS = threading.BoundedSemaphore(4)
 MODEL_SLOT = threading.BoundedSemaphore(1)
-POST_SLOTS = {"/api/graph": threading.BoundedSemaphore(2), "/api/lab": threading.BoundedSemaphore(1), "/api/assistant": MODEL_SLOT, "/api/agent": MODEL_SLOT}
+POST_SLOTS = {"/api/graph": threading.BoundedSemaphore(2), "/api/lab": threading.BoundedSemaphore(1),
+              "/api/assistant": MODEL_SLOT, "/api/agent": MODEL_SLOT, "/api/pr-draft": MODEL_SLOT}
 BODY_LIMIT = 300 * 1024
 ISSUE_LIMIT = 15
 
@@ -228,6 +230,13 @@ def investigate(kind, repo, *, number=None, ref="", path=""):
         READ_SLOTS.release()
 
 
+@cache
+def _guest_feeds():
+    # Keep the RSS cache across requests, without creating local account storage.
+    from backend.bulletins import Bulletins
+    return Bulletins(None)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_request(self, code="-", size="-"):
         # Search text and source file paths belong to the caller, not access logs.
@@ -292,6 +301,9 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "/api/agent":
                 from assistant_local import chat
                 result = chat(payload)
+            elif route == "/api/pr-draft":
+                from assistant_local import pr_draft
+                result = pr_draft(payload)
             else:
                 from assistant_local import propose
                 result = propose(payload)
@@ -319,7 +331,7 @@ class Handler(BaseHTTPRequestHandler):
         if request.path == "/api/session":
             self.send_json(200, {"configured": False, "user": None})
             return
-        if request.path in ("/api/lab", "/api/agent"):
+        if request.path in ("/api/graph", "/api/lab", "/api/agent", "/api/pr-draft"):
             self.send_json(405, {"error": "仅支持 POST 请求。"})
             return
         if request.path == "/api/assistant":
@@ -329,7 +341,9 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self.send_json(400, {"error": str(exc)})
             return
-        if request.path in ("/api/search", "/api/evidence", "/api/discover", "/api/trends", "/api/repo-stars", "/api/star-repos", "/api/related-prs", "/api/repository", "/api/issue-status"):
+        if request.path in ("/api/search", "/api/evidence", "/api/discover", "/api/trends", "/api/repo-stars",
+                            "/api/star-repos", "/api/related-prs", "/api/repository", "/api/issue-status",
+                            "/api/news", "/api/repositories"):
             if self.command != "GET":
                 self.send_json(405, {"error": "仅支持 GET 请求。"})
                 return
@@ -340,6 +354,9 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/search": (lambda q: search(q), {"q"}, set()),
                 "/api/evidence": (evidence, {"repo", "number"}, set()),
                 "/api/discover": (discovery.discover, set(), {"language"}),
+                "/api/news": (lambda topic: _guest_feeds().read(topic), {"topic"}, set()),
+                "/api/repositories": (discovery.search_repositories, set(),
+                                      {"q", "language", "topic", "stars", "sort", "page"}),
                 "/api/trends": (trends.trends, set(), {"days", "metric"}),
                 "/api/repo-stars": (stars.repo_stars, {"repos"}, set()),
                 "/api/star-repos": (stars.search_repos, set(), {"minStars", "maxStars", "language"}),
@@ -351,7 +368,7 @@ class Handler(BaseHTTPRequestHandler):
             if not required <= params.keys() <= required | optional or any(len(v) != 1 for v in params.values()):
                 self.send_json(400, {"error": "查询参数缺失、重复或不受支持。"})
                 return
-            slot = SCAN_SLOT if request.path == "/api/search" else READ_SLOTS
+            slot = SCAN_SLOT if request.path in ("/api/search", "/api/repositories") else READ_SLOTS
             if not slot.acquire(blocking=False):
                 self.send_json(429, {"error": "正在查询 GitHub，请稍后重试。"})
                 return

@@ -105,7 +105,7 @@ export function projectNote(note?: Note): Note | null {
   if (!note) return null
   const { issue, work } = note
   const result: Note = {
-    ...pick(note, ['saved', 'verified', 'draft', 'via']),
+    ...pick(note, ['saved', 'verified', 'draft', 'via', 'activeDays']),
     issue: {
       ...pick(issue, ['repo', 'number', 'title', 'body', 'labels', 'updatedAt', 'comments',
         'assignees', 'url', 'language', 'summary', 'suggestion', 'demo', 'pending']),
@@ -135,7 +135,12 @@ export function projectNote(note?: Note): Note | null {
 function privateWork(work: Work) {
   const { step, touched, summary, pr, via, archived, startedAt, evidenceAlert, ...privateFields } = work
   const previousBody = pr?.previousBody ?? (pr?.bodyBasis ? undefined : pr?.body)
-  return previousBody === undefined ? privateFields : { ...privateFields, pr: { previousBody } }
+  const localReview = pr?.localReview
+  if (previousBody === undefined && !localReview) return privateFields
+  return { ...privateFields, pr: {
+    ...(previousBody !== undefined && { previousBody }),
+    ...(localReview && { localReview }),
+  } }
 }
 
 // Keep local evidence attached to the local workspace. In particular, another

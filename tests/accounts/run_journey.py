@@ -69,15 +69,17 @@ def mock_provider(app, url):
 
 
 @contextmanager
-def running(standin=journey.ollama):
+def running(standin=journey.completion):
     if not os.environ.get("DATABASE_URL"):
         raise RuntimeError("Set DATABASE_URL to a migrated test database")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         url = "http://127.0.0.1:" + str(sock.getsockname()[1])
         settings = dict(APP_ORIGIN=url, GITHUB_CLIENT_ID="local-test", GITHUB_CLIENT_SECRET="local-test",
-                        CONTRIBLENS_OLLAMA_MODEL="Pi-QA")
-        with patch.dict(os.environ, settings), patch.object(assistant_local, "_ollama", standin):
+                        OPENAI_MODEL="Pi-QA", OPENAI_API_KEY="test-only")
+        with (patch.dict(os.environ, settings), patch.object(assistant_local, "_completion", standin),
+              patch.object(assistant_local, "CONFIG_FILE") as config):
+            config.read_text.return_value = ""
             app = create_app()
             mock_provider(app, url)
             server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_level="warning"))

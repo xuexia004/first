@@ -46,6 +46,22 @@ test('local planner receives results and can only choose unused tools', async ()
   for (const action of [tool.name, 'publish'])
     await assert.rejects(runPi({ ...options, decide: async () => ({ tool: action, text: '' }) }), /范围/)
 })
+test('a failed model summary preserves prior evidence but never continues planning', async () => {
+  let calls = 0, incomplete = false
+  const answer = await runPi({
+    ...options,
+    onIncomplete: () => { incomplete = true },
+    decide: async () => {
+      if (calls++) throw Error('模型答复不完整')
+      return { tool: tool.name, text: '' }
+    },
+  })
+  assert.equal(calls, 2)
+  assert.equal(incomplete, true)
+  assert.match(answer, /没有指派/)
+  assert.match(answer, /模型答复不完整/)
+  await assert.rejects(runPi({ ...options, decide: async () => { throw Error('模型不可用') } }), /模型不可用/)
+})
 test('a failed tool stops the plan and an aborted run cannot start', async () => {
   await assert.rejects(
     runPi({
@@ -73,8 +89,11 @@ test('Pi follows a model patch proposal with a diff check before it may finish',
       return name
     },
   }))
-  const decision = async () =>
-    events.length ? { tool: '', text: 'success' } : { tool: 'suggest_patch', text: '' }
-  await runPi({ ...options, tools, decide: decision })
+  const decision = async () => {
+    if (events.length) throw Error('unexpected API call after a checked preview')
+    return { tool: 'suggest_patch', text: '' }
+  }
+  const answer = await runPi({ ...options, tools, decide: decision })
+  assert.match(answer, /check_patch/)
   assert.deepEqual(events, ['suggest_patch', 'check_patch'])
 })

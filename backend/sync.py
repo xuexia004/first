@@ -14,6 +14,8 @@ MAX_BYTES = 32 * 1024 * 1024
 
 def _set_owner(db: Session, owner: int):
     # SET LOCAL is reset at commit/rollback, even when the connection is pooled.
+    if db.get_bind().dialect.name == "sqlite":
+        return  # Local queries bind owner_id explicitly. SQLite has no RLS.
     db.scalar(select(func.set_config("contriblens.owner", str(owner), True)))
 
 

@@ -58,7 +58,7 @@ class PrivateInstallation(unittest.TestCase):
                 self.assertEqual(client.get("/api/session").json(), {"configured": True, "user": None})
                 self.assertEqual(client.post(START, json={}).status_code, 404)
 
-    def test_https_origin_private_directory_and_atomic_save(self):
+    def test_https_origin_and_private_directory_required(self):
         with self.assertRaises(ValueError):
             Registration(self.path, "http://127.0.0.1:3000")
         with self.assertRaises(ValueError):
@@ -67,6 +67,15 @@ class PrivateInstallation(unittest.TestCase):
         public_dir.chmod(0o755)
         with self.assertRaises(ValueError):
             Registration(public_dir, ORIGIN)
+        if os.name == "nt":
+            # The hosted manifest flow requires POSIX modes. Local Windows
+            # login uses DPAPI and must not fall back to a plaintext file.
+            with self.assertRaisesRegex(ValueError, "0700"):
+                Registration(self.path, ORIGIN)
+            self.assertFalse((self.path / "github-client.json").exists())
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX 0700/0600 permissions")
+    def test_private_directory_atomic_save(self):
         registration = Registration(self.path, ORIGIN)
         registration.save(APP_RESPONSE)
         with self.assertRaises(FileExistsError):

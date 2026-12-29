@@ -15,6 +15,7 @@ export type Scan = {
   fromTrends?: boolean
 }
 export type Note = {
+  activeDays?: string[]
   issue: Issue
   saved?: boolean
   via?: Work['via']

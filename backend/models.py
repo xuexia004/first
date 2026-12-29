@@ -2,7 +2,7 @@
 import os
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Integer, String, TIMESTAMP, func
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Integer, JSON, String, TIMESTAMP, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -55,7 +55,9 @@ class Record(Base):
     key: Mapped[str] = mapped_column(String(256), primary_key=True)
     version: Mapped[int] = mapped_column(BigInteger)
     # NULL retains the tombstone version so offline clients cannot resurrect a deletion.
-    value: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    value: Mapped[dict | None] = mapped_column(
+        JSONB(none_as_null=True).with_variant(JSON(none_as_null=True), "sqlite")
+    )
     size_bytes: Mapped[int] = mapped_column(Integer)
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now()

@@ -120,6 +120,49 @@ def discover(language=""):
     return {"issues": issues[:48], "fetchedAt": min(dates), "partial": partial or bool(errors)}
 
 
+def search_repositories(q="", language="", topic="", stars="0", sort="best", page="1"):
+    q, topic = q.strip(), topic.strip().lower()
+    if (len(q) > 180 or any(ord(c) < 32 for c in q)
+            or (language and language not in _LANGUAGES.values())
+            or (topic and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,49}", topic))
+            or not re.fullmatch(r"[0-9]{1,8}", stars) or not re.fullmatch(r"[1-9]|[1-7][0-9]|8[0-3]", page)
+            or sort not in ("best", "stars", "updated", "forks")):
+        raise ScanError(400, "请检查仓库检索条件、主题或页码。")
+    terms = [q, "is:public", "archived:false"]
+    if language:
+        terms.append(f"language:{language}")
+    if topic:
+        terms.append(f"topic:{topic}")
+    if int(stars) or not (q or language or topic):
+        terms.append(f"stars:>={int(stars) or 1}")
+    params = dict(q=" ".join(t for t in terms if t), page=page, per_page=12)
+    if sort != "best":
+        params.update(sort=sort, order="desc")
+    return _repositories(urlencode(params), int(time.monotonic() // 120))
+
+
+@lru_cache(maxsize=80)
+def _repositories(query, window):
+    raw, more = GitHub().get("/search/repositories?" + query)
+    if not isinstance(raw, dict) or not isinstance(raw.get("items"), list):
+        raise ScanError(502, "GitHub 未返回有效的仓库列表。")
+    rows = []
+    partial = raw.get("incomplete_results") is not False
+    for repo in raw["items"][:12]:
+        try:
+            name = repo["full_name"]
+            if not valid_repo(name) or repo["private"] is not False or repo["archived"] is not False:
+                partial = True
+                continue
+            rows.append(dict(repo=name, description=_text(repo.get("description") or "")[:280],
+                             stars=_count(repo["stargazers_count"]), forks=_count(repo["forks_count"]),
+                             language=_text(repo.get("language") or ""), pushed=_text(repo["pushed_at"]),
+                             topics=[_text(t) for t in repo.get("topics", [])[:5]]))
+        except _INVALID:
+            partial = True
+    return {"items": rows, "total": raw.get("total_count", len(rows)), "more": more, "partial": partial}
+
+
 def repository(repo):
     if not valid_repo(repo):
         raise ScanError(400, "请按 owner/repo 格式输入 GitHub 仓库名。")

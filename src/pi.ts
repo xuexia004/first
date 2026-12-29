@@ -28,6 +28,7 @@ export async function runPi(options: {
   graphRun?: boolean
   signal: AbortSignal
   onTrace: (steps: Trace[]) => void
+  onIncomplete?: () => void
 }) {
   const { text, tools, history, signal, onTrace, plan, decide } = options
   const turns = options.graphRun ? 8 : 4
@@ -65,16 +66,31 @@ export async function runPi(options: {
       .map(({ name, description }) => ({ name, description }))
     let decision: Decision
     // A generated patch must pass through the local diff checker before preview.
-    if (
+    if (last?.role === 'toolResult' && (last.toolName === 'prepare_pr' ||
+        (last.toolName === 'check_patch' && steps.has('suggest_patch')))) {
+      // The proposal is still a preview. More planning would read the old
+      // workspace and could replace a checked diff or lose it on API failure.
+      decision = { tool: '', text: results.filter(Boolean).join('\n\n') }
+    } else if (
       last?.role === 'toolResult' &&
       last.toolName === 'suggest_patch' &&
       allowed.has('check_patch') &&
       !steps.has('check_patch')
     ) {
       decision = { tool: 'check_patch', text: '' }
-    } else if (decide && steps.size < turns)
-      decision = await decide(messages, candidates, opts?.signal ?? signal)
-    else
+    } else if (decide && steps.size < turns) {
+      try {
+        decision = await decide(messages, candidates, opts?.signal ?? signal)
+      } catch (error) {
+        signal.throwIfAborted()
+        if (options.graphRun || !results.length || opts?.signal?.aborted) throw error
+        // Keep already-completed work visible without inventing a model answer
+        // or executing any further tools. Exclude this turn from future history.
+        options.onIncomplete?.()
+        const reason = error instanceof Error ? error.message : '未收到模型答复。'
+        decision = { tool: '', text: [reason, '已完成的工具返回了以下结果', ...results].join('\n\n') }
+      }
+    } else
       decision = {
         tool: decide ? '' : (plan[steps.size] ?? ''),
         text: results.filter(Boolean).join('\n\n'),
@@ -111,13 +127,13 @@ export async function runPi(options: {
     streamFn,
     toolExecution: 'sequential',
     initialState: {
-      systemPrompt: 'ContribLens · 只调查、检查并提出建议，由用户决定是否写入。',
+      systemPrompt: '默认用简体中文交流。PR 的英文标题和正文用于 GitHub，另附中文对照供本地审阅。只提出建议，由用户决定是否写入。',
       tools: declarations,
       model: {
-        id: decide ? 'ollama' : 'guided',
-        name: decide ? 'Ollama' : '快捷任务',
+        id: decide ? 'chat-completions' : 'guided',
+        name: decide ? '模型 API' : '离线演示',
         api: 'contriblens',
-        provider: 'local',
+        provider: decide ? 'contriblens' : 'local',
         baseUrl: '',
         reasoning: false,
         input: ['text'],

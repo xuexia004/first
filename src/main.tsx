@@ -65,6 +65,9 @@ import './mobile.css'
 import './stars.css'
 import { identity, type Identity } from './session'
 import { useAccountData } from './accountData'
+import { Dashboard, activeDays } from './Dashboard'
+import { RepoSearch } from './RepoSearch'
+import './dashboard.css'
 
 const showcase = import.meta.env.MODE === 'showcase'
 const Trends = lazy(() => import('./Trends'))
@@ -190,7 +193,9 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   const [expanded, setExpanded] = useState(start?.expanded ?? false)
   const [order, setOrder] = useState<string[]>(start?.order ?? [])
   const restoreY = useRef(start?.y)
-  const [modal, setModal] = useState<'search' | 'scan' | 'filters' | 'tour' | null>(null)
+  const [modal, setModal] = useState<'search' | 'repos' | 'scan' | 'filters' | 'tour' | null>(null)
+  const [scanTarget, setScanTarget] = useState('')
+  const [folded, fold] = useLocal('fold-board', false)
   const [agentOpen, setAgentOpen] = useState(false)
   const [opening, setOpening] = useState('')
   const pending = useRef<AbortController | null>(null)
@@ -332,7 +337,9 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     function syncRoute() {
       pending.current?.abort()
       setModal(null)
-      setAgentOpen(false)
+      // History traversal can reopen a different task. Restore its draft only on demand.
+      if (location.hash.startsWith('#review/') || location.hash.startsWith('#space/') || window.innerWidth < 1010)
+        setAgentOpen(false)
       restoreY.current = undefined
       if (location.hash.startsWith('#space/')) {
         setSection(
@@ -586,6 +593,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
       const previous = prev[key]
       const note = {
         ...previous,
+        ...(!i.demo && { activeDays: activeDays(previous?.activeDays) }),
         issue: i.pending && previous && !previous.issue.pending ? previous.issue : i,
         ...patch,
       }
@@ -736,7 +744,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             </span>
             Pi 助手
           </button>
-          <button className="btn primary scan" onClick={() => setModal(showcase ? 'tour' : 'scan')}>
+          <button className="btn primary scan" onClick={() => { setScanTarget(''); setModal(showcase ? 'tour' : 'scan') }}>
             {showcase ? <Route /> : <ScanLine />}
             {showcase ? '演示指南' : '扫描仓库'}
           </button>
@@ -745,7 +753,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             className="personal-nav"
             aria-label="个人空间"
             aria-current={section ? 'page' : undefined}
-            onClick={() => personal(data.conflict ? 'account' : 'profile')}
+            onClick={() => personal(data.conflict || (account.local && !account.session) ? 'account' : 'profile')}
             title="个人空间"
           >
             <span>
@@ -756,7 +764,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
               )}
             </span>
             <div>
-              个人空间<small>{account.session ? syncLabel(data, status) : '游客模式'}</small>
+              个人空间<small>{account.session ? syncLabel(data, status) : account.local ? '登录 / 注册' : '游客模式'}</small>
             </div>
           </button>
         </div>
@@ -836,6 +844,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           </div>
           <Workspace
             committed={sync.committed}
+            cleanupSession={account.local && account.session?.user.id.match(/^\d+$/) ? account.session : undefined}
             onStatus={onStatus}
             key={issueId(review)}
             stale={sync.stale === issueId(review) || conflict?.id === issueId(review)}
@@ -905,10 +914,12 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
               {home && (
                 <>
                   <Github size={15} /> <b>{repos.length}</b> 个仓库 · <b>{collection.length}</b> 条公开 Issue
+                  <button className="board-fold" aria-expanded={!folded} onClick={() => fold(!folded)}>
+                    {folded ? '展开看板' : '收起看板'}
+                  </button>
                   {discovery.feed && (
                     <span>
-                      {' '}
-                      · {timeText(discovery.feed.fetchedAt)} 更新{discovery.feed.partial && ' · 部分结果'}
+                      {' · '}{timeText(discovery.feed.fetchedAt)} 更新{discovery.feed.partial && ' · 部分结果'}
                     </span>
                   )}
                   <button
@@ -970,6 +981,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                 {scan?.fromTrends && (
                   <button className="btn" onClick={() => navigate('trends')}><TrendingUp />返回趋势</button>
                 )}
+                <button className="btn browse-repos" onClick={() => setModal('repos')}><Search />搜索仓库</button>
                 {home ? (
                   <button className="btn" onClick={shuffle} disabled={ranked.length < 2}>
                     <Shuffle />
@@ -990,6 +1002,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
               </div>
             )}
           </section>
+          {home && !folded && <Dashboard issues={collection} notes={notes} />}
           {home && discovery.error && discovery.feed && (
             <p className="feed-notice">本次刷新失败，保留上次结果。{discovery.error}</p>
           )}
@@ -1163,8 +1176,9 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
       {agentOpen && (
         <Suspense fallback={<aside className="pi-shell pi-loading">正在载入 Pi…</aside>}>
           <AgentPanel
-            key={(data.sharing ? 'cloud:' : 'local:') + (focus ? issueId(focus) : view)}
-            conversation={data.conversation(focus ? issueId(focus) : 'overview')}
+            key={data.sharing ? 'cloud' : 'local'}
+            conversation={data.conversation('overview')}
+            archive={focus ? data.conversation(issueId(focus)) : undefined}
             focus={{
               issue: focus,
               note: focus ? notes[issueId(focus)] : undefined,
@@ -1251,8 +1265,12 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           }}
         />
       )}
+      {modal === 'repos' && <RepoSearch close={close} onResult={showResults}
+        scan={name => { setScanTarget(name); setModal('scan') }} />}
       {modal === 'scan' && (
         <ScanDialog
+          initial={scanTarget}
+          find={() => setModal('repos')}
           close={close}
           onResult={showScan}
           current={last?.query ? null : last}

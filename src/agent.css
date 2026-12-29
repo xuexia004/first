@@ -510,14 +510,7 @@ body:has(.pi-shell) .global {
   background: var(--accent-dark);
   color: white;
 }
-.pi-info {
-  font-size: 12px;
-  color: #755a45;
-  background: #fff4e5;
-  border-radius: 10px;
-  padding: 9px 12px;
-  margin-bottom: 7px;
-}
+.pi-origin {font-size:12px; color:var(--muted); margin:0 0 8px; text-align:center}
 @media (max-height: 840px) {
   .pi-choices button {
     padding: 10px 14px;
@@ -564,3 +557,7 @@ body:has(.pi-shell) .global {
   body:has(.pi-shell) .tools { margin-left: auto; }
   body:has(.pi-shell) .tabs button { padding-inline: 7px; }
 }
+
+.pi-archive {font-size: 13px; margin-bottom: 12px}
+.pi-archive summary {cursor: pointer; color: var(--muted)}
+.pi-archive .pi-answer {margin-bottom: 16px}

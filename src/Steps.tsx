@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Select } from './SelectMenu'
+import { useModelProviders } from './modelProviders'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -157,7 +159,7 @@ export function Investigation({ issue, work: w, update, toast, stale }: StepProp
             summary:
               w.summary ??
               (issue.number === 218
-                ? 'Document the default timeout and show how to override it in DemoClient.'
+                ? 'Explain the 30-second session read timeout, distinguish it from the HTTP connection timeout and show a 60-second override.'
                 : 'Add reproduction steps and the expected result to the example documentation.'),
           })
         },
@@ -374,7 +376,7 @@ export function Investigation({ issue, work: w, update, toast, stale }: StepProp
               setConfirm(false)
               update({ summary: e.target.value })
             }}
-            placeholder="说明根因或缺口、影响范围和计划修改的内容。此处将写入 PR，建议使用英文。"
+            placeholder="说明根因、影响范围和修改计划。可用中文填写，启用模型后可生成英文 PR 草稿。"
           />
         </label>
       </Panel>
@@ -440,7 +442,7 @@ function Baseline({ work: w, update, issue }: StepProps) {
       <div className="baseline">
         <p className="explain">
           {issue.number === 218
-            ? '演练约定 DemoClient 的默认超时为 30 秒。检查原文是否说明这个默认值，并展示如何覆盖它。'
+            ? '检查默认的 30 秒会话读取超时，说明它与 HTTP 连接超时的区别，并给出改为 60 秒的示例。'
             : '本练习只检查文档是否包含复现步骤和预期结果，不运行上游项目。'}
         </p>
         <button
@@ -539,15 +541,11 @@ export function Changes(props: StepProps & { committed: CommitCheck }) {
   const { busy, run, status } = useJob()
   const [removePath, setRemovePath] = useState('')
   const [mode, setMode] = useState<'edit' | 'original' | 'diff'>('edit')
-  const [model, setModel] = useState('')
+  const { options, error: modelError } = useModelProviders(!issue.demo)
+  const [selected, setSelected] = useState('')
+  const [provider, model] = options.find(([id]) => id === selected) ?? options[0] ?? []
   const [proposal, setProposal] = useState<{ edited: string; summary: string }>()
   const [confirm, setConfirm] = useState(false)
-  useEffect(() => {
-    if (!issue.demo)
-      api<{ model: string }>('assistant')
-        .then((c) => setModel(c.model))
-        .catch(() => {})
-  }, [issue.demo])
   if (w.original === undefined || !w.path)
     return <Missing text="先锁定要修改的文件" action="源码调查" onClick={() => go(1)} />
   const edited = w.edited ?? w.original
@@ -606,14 +604,27 @@ export function Changes(props: StepProps & { committed: CommitCheck }) {
           </button>
         ) : model ? (
           <>
+            {options.length > 1 && (
+              <Select
+                label="代码建议模型"
+                value={provider}
+                disabled={busy}
+                options={options}
+                onChange={(id) => {
+                  setSelected(id)
+                  setProposal(undefined)
+                }}
+              />
+            )}
             <button
               disabled={busy}
               className="btn"
               onClick={() =>
                 run(
-                  '等待本机模型',
+                  '等待模型 API 响应',
                   () =>
                     api<{ edited: string; summary: string }>('assistant', {
+                      provider,
                       title: issue.title,
                       description: issue.body,
                       path: w.path,
@@ -626,7 +637,7 @@ export function Changes(props: StepProps & { committed: CommitCheck }) {
               <Sparkles />
               生成修改建议
             </button>
-            <p className="explain">把公开 Issue 与所选原文交给服务端 Ollama · {model}，建议需手动采纳。</p>
+            <p className="explain">点击后会将公开 Issue 和当前文件的原文发给 {model}。</p>
             {proposal && (
               <div>
                 <p>{proposal.summary}</p>
@@ -638,7 +649,7 @@ export function Changes(props: StepProps & { committed: CommitCheck }) {
           </>
         ) : (
           <p className="explain">
-            可直接在右侧编辑，也可复制本地改好的文件内容。服务端接入 Ollama 后可生成建议。
+            {modelError || '可直接编辑文件。'}
           </p>
         )}
       </Panel>

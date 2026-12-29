@@ -24,7 +24,7 @@ def consent(browser, url, output):
         expect(account(other)).to_contain_text("已同步")
         open_issue(other, 218)
         assistant = pi(other)
-        expect(assistant).to_contain_text("云端对话")
+        expect(assistant).to_contain_text("已开启同步")
         uploads = []
 
         def observe(request):
@@ -38,8 +38,10 @@ def consent(browser, url, output):
                                   r.headers.get("x-omit-conversations") == "1"):
             sharing(first, False)
         other.bring_to_front()
-        expect(assistant).not_to_contain_text("云端对话")
-        button(assistant, "分析当前 Issue").click()
+        expect(assistant).not_to_contain_text("已开启同步")
+        assistant.get_by_label("助手模式").select_option("openai")
+        assistant.get_by_label("向 Pi 提问").fill("分析当前 Issue")
+        assistant.get_by_label("向 Pi 提问").press("Enter")
         expect(assistant.locator(".pi-answer")).to_have_count(1)
         other.screenshot(path=output / "revoked-tab.png", animations="disabled")
         sync(other)
@@ -48,7 +50,7 @@ def consent(browser, url, output):
 
         # Re-enabling must not upload turns made locally during the opt-out.
         sharing(first, True)
-        expect(pi(other)).to_contain_text("云端对话")
+        expect(pi(other)).to_contain_text("已开启同步")
         expect(pi(other).locator(".pi-answer")).to_have_count(0)
         assert not any(r["kind"] == "conversation" for r in stored(first, url, headers))
         print("PASS turning off Pi sync applies to open tabs and protects new local messages")
