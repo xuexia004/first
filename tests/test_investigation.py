@@ -40,6 +40,18 @@ class InvestigationTests(unittest.TestCase):
         finally:
             client.close()
 
+    def test_context_honors_the_selected_revision(self):
+        url = "/api/context?repo=demo/tool&number=42&ref="
+        with patch.object(server.GitHub, "get") as get:
+            self.assertEqual(self.request(url + "HEAD")[0], 400)
+            get.assert_not_called()
+            pages = (META, {"title": "Logging", "body": ""}, COMMITS, {"tree": [], "truncated": False})
+            get.side_effect = [(page, False) for page in pages]
+            self.assertEqual(self.request(url + SHA)[0], 200)
+            self.assertIn("sha=" + SHA, get.call_args_list[2].args[0])
+            get.side_effect = [(page, False) for page in pages[:3]]
+            self.assertEqual(self.request(url + "d" * 40)[0], 409)
+
     def test_readme_only_beats_a_source_path_mentioned_for_context(self):
         paths = ["src/cli.py", "README.md", "examples/README.rst"]
         tree = {"truncated": False, "tree": [{"type": "blob", "path": x} for x in paths]}

@@ -17,6 +17,7 @@ test('note projection excludes local source, patches, command history, logs and 
     issue: { ...issue, future: 'private', discussion: [{ author: 'a', body: 'text', url: '', token: 'private' }] },
     work: {
       ...note.work, original: 'private', edited: 'private', path: 'private', command: 'private',
+      graph: { summary: 'private graph', nodes: [{ snippet: 'private snippet' }] } as unknown as import('../src/graphTypes').GraphReport,
       otherFiles: [{ path: 'private.py', original: 'private source', edited: 'private edit', url: 'private URL' }],
       check: { patch: 'private', paths: ['private', 'private.py'] }, before: 'private', after: 'private', outcome: 'pass',
       pr: {

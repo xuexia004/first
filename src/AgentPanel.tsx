@@ -13,6 +13,7 @@ import {
   GitPullRequest,
   LoaderCircle,
   MessageSquarePlus,
+  Network,
   Search,
   Settings2,
   Sparkles,
@@ -62,13 +63,16 @@ function suggestions({ workspace, issue, note }: Focus): Suggestion[] {
     ['跟进 PR', GitPullRequest],
     ['下一步做什么', Compass],
   ]
-  return [
+  const chosen = [
     [0, 1, 2, 3],
     [2, 3, 0, 7],
     [3, 4, 2, 7],
     [4, 5, 7, 2],
     [5, 6, 7, 0],
   ][note?.work?.step ?? 0].map((k) => tools[k])
+  if (issue && !issue.demo && (note?.work?.step ?? 0) <= 1)
+    chosen.splice(1, 0, ['深度调查源码', Network])
+  return chosen
 }
 function fingerprint(focus: Focus) {
   const { step, touched, ...work } = focus.note?.work ?? {}
@@ -196,7 +200,9 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
     setConfirm(false)
     setShowInfo(false)
     setWide(false)
-    const plan = guidedPlan(text)
+    const graphRequest = !showcase && issue && !issue.demo && focus.workspace &&
+      /深度调查|调查报告|调用链|调用关系|代码图谱|codegraph/i.test(text)
+    const plan = graphRequest ? ['investigate_graph'] : guidedPlan(text)
     const conversational = useModel && !quick
     const mode = conversational ? model : '快捷任务'
     const request = { q: text, mode, trace: [] }
@@ -225,6 +231,30 @@ export default function AgentPanel({ conversation, focus, open, close, showResul
     const base = fingerprint(focus)
     let steps: Trace[] = []
     try {
+      if (graphRequest && issue) {
+        const { investigateGraph } = await import('./graphRun')
+        ctrl.signal.throwIfAborted()
+        const graph = await investigateGraph({
+          issue, work: note?.work ?? {}, signal: ctrl.signal,
+          clue: text.replace(/深度调查源码|深度调查|调查报告|调用链|调用关系|代码图谱|codegraph/gi, '').trim(),
+          advisor: conversational ? { name: model, choose: localPlanner(focus) } : undefined,
+          onProgress: (progress) => {
+            steps = progress.map(({ label, state }) => ({ label, state }))
+            setTrace(steps)
+          },
+        })
+        if (ctrl.signal.aborted) return
+        data.issue = issue
+        data.preview = {
+          label: '查看并保存调查报告', text: graph.summary,
+          change: { work: { graph, step: 1 } },
+        }
+        setCurrent({ data, base })
+        // Synced chat may contain the answer, but never attach local snippets or the report.
+        finish({ ...request, answer: [graph.guide?.caution, graph.summary,
+          graph.analysis && '模型推测 · ' + graph.analysis].filter(Boolean).join('\n'), trace: steps })
+        return
+      }
       const answer = await runPi({
         text,
         tools: contributionTools(focus, text, data, useModel),

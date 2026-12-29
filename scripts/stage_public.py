@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     "requirements.txt", "server.py", "assistant_local.py", "github_search.py", "investigation.py",
     "lab.py", "pr_evidence.py", "backend/app.py", "backend/accounts.py", "backend/analytics.py",
-    "backend/discovery.py", "backend/stars.py", "backend/trends.py", "backend/github_setup.py", "backend/guard.py", "backend/models.py",
+    "backend/codegraph.py", "backend/discovery.py", "backend/stars.py", "backend/trends.py", "backend/github_setup.py", "backend/guard.py", "backend/models.py",
     "backend/pages.py", "backend/projection.py", "backend/site.py", "backend/sync.py",
 )
 

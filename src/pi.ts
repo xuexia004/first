@@ -24,10 +24,13 @@ export async function runPi(options: {
   tools: Task[]
   plan: string[]
   decide?: Planner
+  // Graph runs have their own read-only steps. Ordinary tools keep the short budget.
+  graphRun?: boolean
   signal: AbortSignal
   onTrace: (steps: Trace[]) => void
 }) {
   const { text, tools, history, signal, onTrace, plan, decide } = options
+  const turns = options.graphRun ? 8 : 4
   const steps = new Map<string, Trace>()
   const results: string[] = []
   const messages: Message[] = [...history.slice(-6), { role: 'user', content: text }]
@@ -69,7 +72,7 @@ export async function runPi(options: {
       !steps.has('check_patch')
     ) {
       decision = { tool: 'check_patch', text: '' }
-    } else if (decide && steps.size < 4)
+    } else if (decide && steps.size < turns)
       decision = await decide(messages, candidates, opts?.signal ?? signal)
     else
       decision = {
@@ -78,7 +81,7 @@ export async function runPi(options: {
       }
     signal.throwIfAborted()
     const { tool, text: answer } = decision
-    if (tool && (!allowed.has(tool) || steps.has(tool) || steps.size >= 5))
+    if (tool && (!allowed.has(tool) || steps.has(tool) || steps.size >= turns + 1))
       throw Error('已停止重复或超出范围的调用。')
     const reason = tool ? 'toolUse' : 'stop'
     const message: AssistantMessage = {

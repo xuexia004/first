@@ -10,6 +10,7 @@ for key in ("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "DATABASE_URL", "GITHUB_
             "CONTRIBLENS_TRUSTED_PROXY", "CONTRIBLENS_OLLAMA_MODEL"):
     os.environ.pop(key, None)
 
+os.environ["CODEGRAPH_DISABLED"] = "1"
 host = os.getenv("VERCEL_PROJECT_PRODUCTION_URL") or os.getenv("VERCEL_URL")
 if host and not os.getenv("APP_ORIGIN"):
     os.environ["APP_ORIGIN"] = "https://" + host

@@ -125,3 +125,40 @@ def evidence(repo, number):
         raise ScanError(502, "GitHub 返回的 Issue 信息不完整，请稍后重试。") from exc
     read_evidence(client, issue)
     return issue
+
+
+def related_prs(repo, number):
+    """Include closed work. A number match is a lead, never proof of an attempted fix."""
+    if not valid_repo(repo) or not re.fullmatch(r"[1-9][0-9]{0,9}", str(number)):
+        raise ScanError(400, "请提供有效仓库名和 Issue 编号。")
+    return _related(repo.lower(), int(number), int(time.monotonic() // 300))
+
+
+@lru_cache(maxsize=64)
+def _related(repo, number, window):
+    params = urlencode({"q": f"repo:{repo} is:pr is:public {number} in:title,body,comments",
+                        "per_page": 12, "sort": "updated"})
+    data, more = GitHub().get("/search/issues?" + params)
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        raise ScanError(502, "无法核实历史 PR。")
+    incomplete = more or data.get("incomplete_results") is not False or len(data["items"]) > 12
+    seen = set()
+    items = []
+    for row in data["items"][:12]:
+        try:
+            n, state, title, pr = row["number"], row["state"], row["title"], row["pull_request"]
+            url = f"https://github.com/{repo}/pull/{n}"
+            if (type(n) is not int or n < 1 or n == number or n in seen or state not in ("open", "closed")
+                    or not isinstance(title, str) or not title.strip() or not isinstance(pr, dict)
+                    or row["html_url"].lower() != url or row["repository_url"].lower() != API_PREFIX + repo):
+                raise ValueError
+            merged = pr.get("merged_at")
+            if merged is not None:
+                if state != "closed" or not isinstance(merged, str) or not datetime.fromisoformat(merged).tzinfo:
+                    raise ValueError
+            seen.add(n)
+            items.append({"number": n, "state": "merged" if merged else state,
+                          "title": title[:200], "url": url})
+        except (KeyError, AttributeError, TypeError, ValueError):
+            incomplete = True
+    return {"items": items, "incomplete": bool(incomplete)}

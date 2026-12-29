@@ -16,3 +16,5 @@
 **/__pycache__/
 **/*.pyc
 **/.env*
+!package.json
+!package-lock.json

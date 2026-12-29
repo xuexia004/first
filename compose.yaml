@@ -33,12 +33,14 @@ services:
       APP_ORIGIN: ${APP_ORIGIN:-http://127.0.0.1:${APP_PORT:-3000}}
       SITE_OPERATOR: ${SITE_OPERATOR:-}
       SITE_CONTACT_EMAIL: ${SITE_CONTACT_EMAIL:-}
+      CODEGRAPH_DISABLED: ${CODEGRAPH_DISABLED:-0}
       SITE_INDEXABLE: ${SITE_INDEXABLE:-0}
       CONTRIBLENS_ANALYTICS_DB: /var/lib/contriblens/statistics/site.db
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
     volumes:
       - statistics:/var/lib/contriblens/statistics
+      - graphs:/var/lib/contriblens/graphs
     ports:
       - "127.0.0.1:${APP_PORT:-3000}:3000"
     depends_on:
@@ -51,5 +53,6 @@ services:
       retries: 10
 
 volumes:
+  graphs:
   statistics:
   postgres_data:

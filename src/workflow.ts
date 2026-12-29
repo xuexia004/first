@@ -28,6 +28,7 @@ export type Check = {
   result?: Run
 }
 export type Work = {
+  graph?: import('./graphTypes').GraphReport
   otherFiles?: WorkFile[]
   evidenceAlert?: EvidenceAlert
   archived?: boolean
@@ -294,6 +295,9 @@ export function contributionReport(i: Issue, w: Work, verified: number[], draft?
       stages.map((name, k) => '- [' + (done[k] ? 'x' : ' ') + '] ' + name).join('\n'),
       notice || (!i.demo && prReminder(i)),
       '## 调查记录',
+      w.graph?.guide?.caution,
+      w.graph?.guide?.caution && w.graph.guide.url + '#L' + w.graph.guide.line,
+      w.graph && 'CodeGraph · ' + w.graph.index.ref + ' · ' + w.graph.summary,
       w.summary,
       w.check?.paths?.length
         ? w.check.paths.map((path) => workFiles(w).find((f) => f.path === path)?.url || path).join('\n')

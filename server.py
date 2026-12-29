@@ -25,7 +25,7 @@ REPOSITORY = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?/[a-zA-Z0
 SCAN_SLOT = threading.BoundedSemaphore(1)
 READ_SLOTS = threading.BoundedSemaphore(4)
 MODEL_SLOT = threading.BoundedSemaphore(1)
-POST_SLOTS = {"/api/lab": threading.BoundedSemaphore(1), "/api/assistant": MODEL_SLOT, "/api/agent": MODEL_SLOT}
+POST_SLOTS = {"/api/graph": threading.BoundedSemaphore(2), "/api/lab": threading.BoundedSemaphore(1), "/api/assistant": MODEL_SLOT, "/api/agent": MODEL_SLOT}
 BODY_LIMIT = 300 * 1024
 ISSUE_LIMIT = 15
 
@@ -56,7 +56,7 @@ class GitHub:
             headers={
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
-                "User-Agent": "ContribLens/0.6",
+                "User-Agent": "ContribLens/0.7",
             },
         )
         try:
@@ -199,6 +199,8 @@ def investigate(kind, repo, *, number=None, ref="", path=""):
         if not root and not investigation.valid_path(path):
             raise ScanError(400, "请提供有效的仓库相对文件路径。")
     elif kind in ("context", "pr"):
+        if ref and (kind != "context" or not isinstance(ref, str) or not investigation.SHA.fullmatch(ref)):
+            raise ScanError(400, "请提供完整的 40 位提交 SHA。")
         if not re.fullmatch(r"[1-9][0-9]{0,9}", str(number)):
             raise ScanError(400, "Issue 或 PR 编号应为正整数。")
         number = int(number)
@@ -214,7 +216,7 @@ def investigate(kind, repo, *, number=None, ref="", path=""):
             raise ScanError(404, "只能调查公开的 GitHub 仓库。")
         repo = meta["full_name"]
         if kind == "context":
-            return investigation.context(client, repo, meta, number)
+            return investigation.context(client, repo, meta, number, ref)
         if kind == "tree":
             return investigation.directory(client, repo, meta, ref, path)
         if kind == "file":
@@ -279,7 +281,12 @@ class Handler(BaseHTTPRequestHandler):
         status = 200
         try:
             payload = self.read_json()
-            if route == "/api/lab":
+            if route == "/api/graph":
+                from backend.codegraph import graph
+                if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+                    raise ScanError(403, "请从本站提交请求。")
+                result = graph(payload)
+            elif route == "/api/lab":
                 from lab import run_lab
                 result = run_lab(payload)
             elif route == "/api/agent":
@@ -322,13 +329,13 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self.send_json(400, {"error": str(exc)})
             return
-        if request.path in ("/api/search", "/api/evidence", "/api/discover", "/api/trends", "/api/repo-stars", "/api/star-repos", "/api/repository", "/api/issue-status"):
+        if request.path in ("/api/search", "/api/evidence", "/api/discover", "/api/trends", "/api/repo-stars", "/api/star-repos", "/api/related-prs", "/api/repository", "/api/issue-status"):
             if self.command != "GET":
                 self.send_json(405, {"error": "仅支持 GET 请求。"})
                 return
             # Import after startup: both modules use the GitHub client in this file.
             from backend import discovery, stars, trends
-            from github_search import evidence, search
+            from github_search import evidence, related_prs, search
             action, required, optional = {
                 "/api/search": (lambda q: search(q), {"q"}, set()),
                 "/api/evidence": (evidence, {"repo", "number"}, set()),
@@ -336,6 +343,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/trends": (trends.trends, set(), {"days", "metric"}),
                 "/api/repo-stars": (stars.repo_stars, {"repos"}, set()),
                 "/api/star-repos": (stars.search_repos, set(), {"minStars", "maxStars", "language"}),
+                "/api/related-prs": (related_prs, {"repo", "number"}, set()),
                 "/api/repository": (discovery.repository, {"repo"}, set()),
                 "/api/issue-status": (discovery.issue_status, {"repo", "number"}, {"page"}),
             }[request.path]
@@ -364,6 +372,8 @@ class Handler(BaseHTTPRequestHandler):
             kind = request.path.removeprefix("/api/")
             params = parse_qs(request.query, keep_blank_values=True)
             keys = {"repo", "ref", "path"} if kind in ("file", "tree") else {"repo", "number"}
+            if kind == "context" and params.get("ref"):
+                keys.add("ref")
             if params.keys() != keys or any(len(values) != 1 for values in params.values()):
                 self.send_json(400, {"error": "查询参数缺失、重复或不受支持。"})
                 return

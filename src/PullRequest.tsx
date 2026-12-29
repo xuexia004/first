@@ -150,6 +150,11 @@ export function PullRequest(props: StageProps) {
           <span>{issue.demo ? '模拟演练' : '尚未发布'}</span>
         </div>
         <div className="pr-pad">
+          {work.graph?.guide?.caution && (
+            <p className="pr-alert">{work.graph.guide.caution}{' '}
+              <a target="_blank" rel="noreferrer" href={work.graph.guide.url + '#L' + work.graph.guide.line}>贡献指南</a>
+            </p>
+          )}
           <div className="pr-line">
             <label htmlFor="pr-title">英文标题</label>
             <button

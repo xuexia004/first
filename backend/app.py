@@ -14,7 +14,7 @@ import assistant_local
 import github_search
 import lab
 import server
-from backend import discovery, stars, trends
+from backend import codegraph, discovery, stars, trends
 from backend.accounts import install_accounts
 from backend.guard import PublicGZip, SiteFiles, install_guard
 from backend.site import install_site
@@ -69,6 +69,7 @@ async def payload(request, path):
     if not isinstance(data, dict):
         raise ScanError(400, "请求正文必须是 JSON 对象。")
     allowed = {
+        "/api/graph": {"repo", "ref", "action", "terms", "id"},
         "/api/agent": {"messages", "context", "tools"},
         "/api/assistant": {"title", "description", "path", "original"},
         "/api/lab": ({"action", "title", "number"} if data.get("action") == "example"
@@ -97,7 +98,7 @@ def create_app():
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "version": "0.6.0"}
+        return {"status": "ok", "version": "0.7.0"}
 
     @app.get("/api/assistant")
     def capabilities():
@@ -106,13 +107,14 @@ def create_app():
         except ValueError as exc:
             raise ScanError(400, str(exc)) from exc
 
+    @app.post("/api/graph")
     @app.post("/api/lab")
     @app.post("/api/agent")
     @app.post("/api/assistant")
     async def execute(request: Request):
         path = request.scope["route"].path
         action = {"/api/agent": assistant_local.chat, "/api/assistant": assistant_local.propose,
-                  "/api/lab": lab.run_lab}[path]
+                  "/api/lab": lab.run_lab, "/api/graph": codegraph.graph}[path]
         with capacity(server.POST_SLOTS[path]):
             data = await payload(request, path)
             try:
@@ -129,6 +131,7 @@ def create_app():
     @app.get("/api/repo-stars")
     @app.get("/api/star-repos")
     @app.get("/api/repository")
+    @app.get("/api/related-prs")
     @app.get("/api/issue-status")
     def explore(request: Request):
         path = request.scope["route"].path
@@ -137,6 +140,7 @@ def create_app():
             "/api/trends": (trends.trends, set(), {"days", "metric"}),
             "/api/repo-stars": (stars.repo_stars, {"repos"}, set()),
             "/api/star-repos": (stars.search_repos, set(), {"minStars", "maxStars", "language"}),
+            "/api/related-prs": (github_search.related_prs, {"repo", "number"}, set()),
             "/api/repository": (discovery.repository, {"repo"}, set()),
             "/api/issue-status": (discovery.issue_status, {"repo", "number"}, {"page"}),
         }[path]
@@ -158,6 +162,8 @@ def create_app():
         params = request.query_params
         keys = {"scan": {"repo"}, "search": {"q"}}.get(kind,
             {"repo", "ref", "path"} if kind in ("file", "tree") else {"repo", "number"})
+        if kind == "context" and params.get("ref"):
+            keys.add("ref")
         if set(params) != keys or len(params.multi_items()) != len(keys):
             raise ScanError(400, "查询参数缺失、重复或不受支持。")
         if kind in ("scan", "search"):

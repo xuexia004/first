@@ -99,14 +99,16 @@ def _head(client, repo, branch):
     return ref, tree_ref
 
 
-def context(client, repo, meta, number):
+def context(client, repo, meta, number, pinned=""):
     branch = meta["default_branch"]
     if not branch:
         raise ScanError(409, "仓库还没有默认分支。")
     issue, _ = client.get(f"/repos/{repo}/issues/{number}")
     if "pull_request" in issue:
         raise ScanError(422, "请输入 Issue 编号，此编号属于 PR。")
-    ref, tree_ref = _head(client, repo, branch)
+    ref, tree_ref = _head(client, repo, pinned or branch)
+    if pinned and ref.lower() != pinned.lower():
+        raise ScanError(409, "GitHub 返回的提交与工作区版本不匹配。")
     tree, _ = client.get(f"/repos/{repo}/git/trees/{tree_ref}?recursive=1")
     return {"branch": branch, "ref": ref, **rank_paths(tree, issue)}
 

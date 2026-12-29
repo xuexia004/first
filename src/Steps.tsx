@@ -38,6 +38,7 @@ import {
   type Work,
 } from './workflow'
 import { issueId } from './model'
+import GraphInvestigation from './GraphInvestigation'
 import { CodeLines, DirectoryList, type Directory, type Revision } from './SourceBrowser'
 
 function useJob() {
@@ -204,7 +205,7 @@ export function Investigation({ issue, work: w, update, toast, stale }: StepProp
       },
     )
   }
-  function read(path: string, revision: Revision | undefined = tree) {
+  function read(path: string, revision: Revision | undefined = tree, line?: number) {
     setConfirm(false)
     if (issue.demo) {
       setRange(undefined)
@@ -215,7 +216,8 @@ export function Investigation({ issue, work: w, update, toast, stale }: StepProp
         '读取文件',
         () => api<Source>('file?' + new URLSearchParams({ repo: issue.repo, path, ref })),
         (source) => {
-          setRange(undefined)
+          setRange(line)
+          if (line) requestAnimationFrame(() => caption.current?.scrollIntoView({ block: 'center' }))
           setPreview({ ...source, ref, branch: w.ref === ref && w.branch ? w.branch : branch })
         },
       )
@@ -259,6 +261,11 @@ export function Investigation({ issue, work: w, update, toast, stale }: StepProp
     toast('已选定要修改的文件')
   }
   return (
+    <>
+    {!issue.demo && <GraphInvestigation issue={issue} work={w} context={tree} disabled={!!busy}
+      stale={stale} save={(graph) => update({ graph })}
+      view={(node, report) => read(node.path, { branch: report.branch, ref: report.index.ref }, node.line)}
+    />}
     <div className="work-grid investigate-work">
       <Panel icon={<FileSearch />} title={issue.demo ? '演练仓库' : '仓库文件'}>
         <p className="explain">
@@ -422,6 +429,7 @@ export function Investigation({ issue, work: w, update, toast, stale }: StepProp
         )}
       </Panel>
     </div>
+    </>
   )
 }
 
