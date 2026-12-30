@@ -304,7 +304,7 @@ def main(argv=None):
     parser.add_argument("task", type=Path)
     parser.add_argument("--repo", type=Path, help="使用本地检出，必须匹配任务的 origin 和 HEAD")
     parser.add_argument("--collect", action="store_true", help="只回收已有修改，不启动 Codex")
-    parser.add_argument("--report", type=Path, help="手动收回时附带测试报告 JSON")
+    parser.add_argument("--report", type=Path, help="手动收回时附带的测试报告 JSON，须放在检出目录以外")
     parser.add_argument("--output", type=Path, help="另存一份结果 JSON")
     parser.add_argument("--timeout", type=int, default=1800, help="Codex 最长执行秒数，默认 1800")
     args = parser.parse_args(argv)
@@ -322,6 +322,8 @@ def main(argv=None):
     print(f"{task['repo']} #{task['issue']} · {task['baseSha']}\n工作区 {repo}", flush=True)
     if destination.is_relative_to(repo) or (args.output and args.output.resolve().is_relative_to(repo)):
         raise ValueError("请将结果保存到此检出目录以外。")
+    if args.report and args.report.resolve().is_relative_to(repo):
+        raise ValueError("请将 --report 指定的测试报告移到此检出目录以外，以免被打入补丁。")
     if args.output and args.output.resolve() in {p.resolve() for p in (args.task, args.report) if p}:
         raise ValueError("结果文件不能覆盖任务包或测试报告。")
     if args.output and (not args.output.parent.is_dir() or args.output.is_dir()):

@@ -99,6 +99,45 @@ class RunnerTests(unittest.TestCase):
         for key in ("id", "repo", "issue", "baseSha"):
             self.assertEqual(data[key], self.task[key])
 
+    def test_collect_rejects_relative_report_as_only_change(self):
+        report = self.repo / "report.json"
+        report.write_text(json.dumps(REPORT), encoding="utf-8")
+        with contextlib.chdir(self.repo), self.assertRaisesRegex(ValueError, "--report.*检出目录以外"):
+            self.run_task("--collect", "--report", report.name)
+        self.assertFalse(self.out.exists())
+        self.assertTrue(report.is_file())
+
+    def test_collect_rejects_absolute_report_in_repo_with_staged_changes(self):
+        self.code.write_bytes(b"print(1)")
+        self.git("add", "--", "code.py")
+        before = self.git("diff", "--cached")
+        report = self.repo / "results" / "report.json"
+        report.parent.mkdir()
+        report.write_text(json.dumps(REPORT), encoding="utf-8")
+        copy = self.home / "manual.json"
+        with self.assertRaisesRegex(ValueError, "--report.*检出目录以外"):
+            self.run_task("--collect", "--report", str(report), "--output", str(copy))
+        self.assertFalse(self.out.exists())
+        self.assertFalse(copy.exists())
+        self.assertEqual(before, self.git("diff", "--cached"))
+
+    def test_collect_external_report_is_metadata_only(self):
+        report = self.home / "report.json"
+        report.write_text(json.dumps(REPORT), encoding="utf-8")
+        self.code.write_bytes(b"print(1)")
+        self.git("add", "--", "code.py")
+        self.code.write_bytes(b"print(2)")
+        (self.repo / "new.py").write_bytes(b"print(3)\n")
+        before = self.git("diff", "--cached")
+        with contextlib.chdir(self.repo):
+            data = self.run_task("--collect", "--report", "../report.json")
+        self.assertEqual(data["tests"], REPORT["tests"])
+        self.assertEqual(data["paths"], ["code.py", "new.py"])
+        self.assertIn("+print(2)", data["patch"])
+        self.assertIn("+print(3)", data["patch"])
+        self.assertNotIn(REPORT["tests"][0]["detail"], data["patch"])
+        self.assertEqual(before, self.git("diff", "--cached"))
+
     def test_report_never_runs_commands_or_overrides_binding(self):
         self.code.write_bytes(b"print(4)")
         report = self.home / "report.json"
