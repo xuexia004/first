@@ -32,10 +32,12 @@ def api_path(path):
 
 
 class SiteFiles(StaticFiles):
-    async def get_response(self, path, scope):
+    async def __call__(self, scope, receive, send):
+        # Unknown API routes never need a frontend build. StaticFiles checks
+        # its directory before dispatching to get_response.
         if api_path(scope["path"]):
-            return JSONResponse({"error": "找不到该接口。"}, 404)
-        return await super().get_response(path, scope)
+            return await JSONResponse({"error": "找不到该接口。"}, 404)(scope, receive, send)
+        return await super().__call__(scope, receive, send)
 
 
 class PublicGZip(GZipMiddleware):

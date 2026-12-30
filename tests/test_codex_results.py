@@ -59,6 +59,15 @@ class CodexResults(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertIn("error", response.json())
 
+    def test_unmounted_api_does_not_require_frontend_assets(self):
+        missing = self.home / "no-frontend-build"
+        with patch("server.DIST", missing):
+            client = self.browser(create_app())
+            for response in (client.get("/api/missing"), client.post(URL, json={"id": TASK})):
+                self.assertEqual(response.status_code, 404)
+                self.assertIn("error", response.json())
+        self.assertFalse(missing.exists())
+
     def test_loopback_and_origin_required(self):
         for headers in [{"Host": "remote.example"}, {"Origin": "https://remote.example"},
                         {"Forwarded": "for=example"}, {"X-Forwarded-Host": "localhost"},
