@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { decideSync, getRecords, mergeNote, projectNote, putRecord, type NoteRecord } from '../src/cloudSync.ts'
+import { decideSync, getRecords, mergeNote, projectNote, putRecord, sameReplica, type NoteRecord } from '../src/cloudSync.ts'
 import { demoIssues } from '../src/demo.ts'
 import type { Note } from '../src/model'
 
@@ -126,6 +126,23 @@ test('discard aborted, malformed and wrong-key server responses', async (t) => {
     return Response.json({ records: [base] })
   })
   await assert.rejects(getRecords(session, controller.signal), { name: 'AbortError' })
+})
+
+test('confirm a possible restore without replaying an ETag or trusting a reused version', async (t) => {
+  const device = { ...session }
+  const replaced = record(1, { ...note, draft: 'other' })
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ records: [base] }, { headers: { ETag: '"before-restore"' } }))
+  await getRecords(device)
+  fetch.mock.mockImplementation(async (_url, options) => {
+    assert.equal(options.headers['If-None-Match'], undefined)
+    return Response.json({ records: [replaced] })
+  })
+  assert.deepEqual(await getRecords(device, undefined, false, true), [replaced])
+  assert.equal(sameReplica(base, replaced), false)
+  assert.equal(sameReplica(base, record(2)), false)
+  assert.equal(sameReplica(base, record(1, null)), false)
+  assert.equal(sameReplica(base, record(1, { draft: note.draft, ...note })), true)
 })
 
 test('conditional GET replays all record kinds only inside its own session', async (t) => {

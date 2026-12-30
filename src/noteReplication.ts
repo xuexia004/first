@@ -1,5 +1,5 @@
 import {
-  decideSync, mergeNote, projectNote, putRecord, RejectedRecord,
+  decideSync, getRecords, mergeNote, projectNote, putRecord, RejectedRecord, sameReplica,
   type ActiveSession, type CloudConflict, type CloudRecord, type NoteRecord,
 } from './cloudSync'
 import type { Note } from './model'
@@ -8,12 +8,14 @@ import { dbName, sameContent } from './notes'
 type Snapshot = { local?: Note; base?: NoteRecord; dirty: boolean }
 type Action = { type: 'done' | 'changed' } | { type: 'push'; record: NoteRecord }
   | { type: 'conflict'; cloud: CloudConflict }
+  | { type: 'verify'; base: NoteRecord }
 
 // IndexedDB serializes these transactions with local edits and other tabs.
 // Never hold a transaction open over the network.
 function reconcile(
   db: IDBDatabase, incoming: NoteRecord, signal: AbortSignal,
-  choose: (snapshot: Snapshot) => ReturnType<typeof decideSync>,
+  choose: (snapshot: Snapshot) => ReturnType<typeof decideSync> | 'verify' | 'rollback',
+  rebase = false,
 ): Promise<Action> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted()
@@ -35,11 +37,15 @@ function reconcile(
       const base: NoteRecord | undefined = replica.result
       const decision = choose({ local, base, dirty: !!queued.result })
       if (decision === 'skip') return
-      if (decision === 'conflict') {
-        action = { type: 'conflict', cloud: { local, incoming } }
+      if (decision === 'verify' && base) {
+        action = { type: 'verify', base }
         return
       }
-      if (incoming.version > (base?.version ?? 0)) replicas.put(incoming, id)
+      if (decision === 'conflict' || decision === 'rollback') {
+        action = { type: 'conflict', cloud: { local, incoming, rollback: decision === 'rollback' ? base : undefined } }
+        return
+      }
+      if (rebase || incoming.version > (base?.version ?? 0)) replicas.put(incoming, id)
       if (decision === 'push') {
         outbox.put(true, id)
         action = { type: 'push', record: { ...incoming, value: projectNote(local) } }
@@ -56,26 +62,39 @@ function reconcile(
   })
 }
 
+function noteSnapshot(records: CloudRecord[]) {
+  const notes = new Map<string, NoteRecord>()
+  for (const record of records) if (record.kind === 'note') notes.set(record.key, record as NoteRecord)
+  return (key: string): NoteRecord => notes.get(key) ?? { kind: 'note', key, version: 0, value: null }
+}
+
 export async function resolveCloud(
-  db: IDBDatabase, conflict: CloudConflict, keepLocal: boolean, signal: AbortSignal,
+  db: IDBDatabase, conflict: CloudConflict, keepLocal: boolean, signal: AbortSignal, session: ActiveSession,
 ) {
+  // Both copies must still match the decision the user saw. A restore can
+  // reuse a previous version number, so compare the snapshot content too.
+  if (conflict.rollback) {
+    const latest = noteSnapshot(await getRecords(session, signal, false, true))
+    if (!sameReplica(latest(conflict.incoming.key), conflict.incoming)) return false
+  }
   const result = await reconcile(db, conflict.incoming, signal, ({ local, base }) => {
-    if (!sameContent(conflict.local, local) || (base?.version ?? 0) >= conflict.incoming.version) return 'skip'
+    if (!sameContent(conflict.local, local)) return 'skip'
+    if (conflict.rollback ? !sameReplica(base, conflict.rollback) : (base?.version ?? 0) >= conflict.incoming.version) return 'skip'
     return keepLocal ? 'push' : 'pull'
-  })
+  }, !!conflict.rollback)
   return result.type !== 'done'
 }
 
-function dirtyKeys(db: IDBDatabase) {
+function keys(db: IDBDatabase, store: 'outbox' | 'replicas') {
   return new Promise<string[]>((resolve, reject) => {
-    const request = db.transaction('outbox').objectStore('outbox').getAllKeys()
+    const request = db.transaction(store).objectStore(store).getAllKeys()
     request.onsuccess = () => resolve(request.result.map(String))
     request.onerror = () => reject(request.error)
   })
 }
 
 type Handlers = {
-  seen: Map<string, number>
+  seen: Map<string, NoteRecord>
   blocked: (id: string) => boolean
   changed: (id: string) => void
   conflict: (id: string, cloud: CloudConflict) => void
@@ -85,22 +104,32 @@ export async function replicate(
   db: IDBDatabase, session: ActiveSession, records: CloudRecord[], signal: AbortSignal, handlers: Handlers,
 ) {
   if (db.name !== dbName + ':' + session.user.id) throw Error('登录账号与本地工作区不匹配')
-  const incoming = new Map<string, NoteRecord>()
-  for (const record of records) if (record.kind === 'note') incoming.set(record.key, record as NoteRecord)
-  const dirty = new Set(await dirtyKeys(db))
-  for (const key of dirty) {
-    if (!incoming.has(key)) incoming.set(key, { kind: 'note', key, version: 0, value: null })
-  }
+  const incoming = noteSnapshot(records)
+  const dirty = new Set(await keys(db, 'outbox'))
+  const ids = new Set([...records.filter(r => r.kind === 'note').map(r => r.key), ...dirty, ...await keys(db, 'replicas')])
+  let latest: ReturnType<typeof noteSnapshot> | undefined
 
   let pending = false
   let rejected: RejectedRecord | undefined
-  for (const [id, remote] of incoming) {
-    if (handlers.blocked(id) || (!dirty.has(id) && handlers.seen.get(id) === remote.version)) continue
-    const apply = (record: NoteRecord) => reconcile(db, record, signal, ({ local, dirty, base }) => {
-      if (!dirty && base && base.version >= record.version) return 'skip'
+  for (const id of ids) {
+    let remote = (latest ?? incoming)(id)
+    if (handlers.blocked(id) || (!dirty.has(id) && sameReplica(handlers.seen.get(id), remote))) continue
+    const apply = (record: NoteRecord, observed?: NoteRecord) => reconcile(db, record, signal, ({ local, dirty, base }) => {
+      if (base && base.version >= record.version && !sameReplica(base, record)) {
+        if (!observed || !sameReplica(base, observed)) return 'verify'
+        return !local && !record.value ? 'ack' : 'rollback'
+      }
+      if (!dirty && base && base.version === record.version) return 'skip'
       return decideSync(local, dirty, base, record)
     })
     let action = await apply(remote)
+    if (action.type === 'verify') {
+      // A delayed GET can race a PUT from a different tab. Confirm once with
+      // a new, unconditional snapshot before asking about an older database.
+      latest ??= noteSnapshot(await getRecords(session, signal, false, true))
+      remote = latest(id)
+      action = await apply(remote, action.base)
+    }
     if (action.type === 'push') {
       const sent = action.record
       // One oversized draft must not stop the account's other notes syncing.
@@ -113,6 +142,7 @@ export async function replicate(
         continue
       }
       const updated = result.record as NoteRecord
+      remote = updated
       if (!result.conflict) {
         // Edits while PUT was in flight are based on its new version, and
         // remain queued. Never replace them with the response.
@@ -125,11 +155,11 @@ export async function replicate(
       }
     }
     signal.throwIfAborted()
-    if (action.type === 'changed' || action.type === 'done') handlers.seen.set(id, remote.version)
+    if (action.type === 'changed' || action.type === 'done') handlers.seen.set(id, remote)
     if (action.type === 'changed') handlers.changed(id)
     if (action.type === 'conflict') handlers.conflict(id, action.cloud)
-    if (action.type === 'push') pending = true
+    if (action.type === 'push' || action.type === 'verify') pending = true
   }
   if (rejected) throw rejected
-  return pending
+  return pending || (await keys(db, 'outbox')).some(id => !handlers.blocked(id))
 }

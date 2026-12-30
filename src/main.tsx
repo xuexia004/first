@@ -778,6 +778,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
       {conflict && (
         <NoteConflict
           cloud={!!conflict.cloud}
+          rollback={!!conflict.cloud?.rollback}
           local={notes[conflict.id]}
           remote={conflict.remote}
           resolve={async (keepLocal) => {

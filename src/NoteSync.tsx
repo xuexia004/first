@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { persist, readNote, sameContent, type Notes, type Conflict } from './notes'
 import type { Note } from './model'
-import { getRecords, type ActiveSession, type CloudRecord, type CloudStatus } from './cloudSync'
+import { getRecords, type ActiveSession, type CloudRecord, type CloudStatus, type NoteRecord } from './cloudSync'
 import { allowsChatSync } from './accountData'
 import { replicate, resolveCloud } from './noteReplication'
 import { saveFile, stages } from './workflow'
@@ -138,7 +138,7 @@ export function useNotes(
     let timer: number | undefined
     let running: Promise<void> | undefined
     let again = false
-    const seen = new Map<string, number>()
+    const seen = new Map<string, NoteRecord>()
     const blocked = (id: string) => pending.current.has(id) || unresolved.current.has(id)
 
     async function sync() {
@@ -226,10 +226,10 @@ export function useNotes(
     const { id, remote, cloud: conflict } = conflicts[0]
     if (conflict) {
       const client = cloud.current
-      if (!db || !client || pending.current.has(id)) return current.current[id]
+      if (!db || !client || !session || pending.current.has(id)) return current.current[id]
       pending.current.add(id)
       try {
-        const applied = await resolveCloud(db, conflict, keepLocal, client.signal)
+        const applied = await resolveCloud(db, conflict, keepLocal, client.signal, session)
         if (applied) channel.current?.postMessage(id)
         unresolved.current.delete(id)
         setConflicts((list) => list.slice(1))
@@ -237,7 +237,10 @@ export function useNotes(
         void syncNow()
         return updated
       } catch {
-        if (!client.signal.aborted) setFailed(true)
+        if (!client.signal.aborted) {
+          if (conflict.rollback) setStatus('error')
+          else setFailed(true)
+        }
         return current.current[id]
       } finally {
         pending.current.delete(id)
@@ -250,7 +253,7 @@ export function useNotes(
     if (keepLocal) save(id, remote)
     else return load(id)
   }
-  const cloudStatus: CloudStatus = conflicts.some((item) => item.cloud) ? 'conflict' : status
+  const cloudStatus: CloudStatus = conflicts.length ? 'conflict' : status
   return { notes, update, committed, failed, stale, load, conflict: conflicts[0], resolve, cloudStatus, syncNow }
 }
 
@@ -278,8 +281,10 @@ export function NoteConflict({
   remote,
   resolve,
   cloud = false,
+  rollback = false,
 }: {
   cloud?: boolean
+  rollback?: boolean
   local?: Note
   remote?: Note
   resolve: (keepLocal: boolean) => void
@@ -305,7 +310,9 @@ export function NoteConflict({
       <section>
         <h2 id="conflict-title">这条任务存在多个版本</h2>
         <p>
-          {issue.repo} #{issue.number} {cloud
+          {issue.repo} #{issue.number} {rollback
+            ? '云端记录缺失或版本回退，本机内容尚未同步。保留本机版本将重新上传，使用云端版本可能删除本机记录。'
+            : cloud
             ? '在云端有更新。请选择要保留的版本。删除任务会同时移除本机的源码和日志。'
             : '在另一标签页有更新。本页改动尚未保存，请选择保留的版本。'}
           备份含完整记录，可能包含私人日志，请勿公开。

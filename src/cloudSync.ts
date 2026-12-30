@@ -67,9 +67,9 @@ async function request(
 }
 
 export async function getRecords(
-  session: ActiveSession, signal?: AbortSignal, sharing = false,
+  session: ActiveSession, signal?: AbortSignal, sharing = false, fresh = false,
 ): Promise<CloudRecord[]> {
-  const saved = snapshots.get(session)
+  const saved = fresh ? undefined : snapshots.get(session)
   const cached = saved?.csrf === session.csrf && saved.owner === session.user.id && saved.sharing === sharing
     ? saved : undefined
   if (!cached) snapshots.delete(session)
@@ -164,7 +164,11 @@ function canonical(note?: Note | null, ignoreNavigation = false) {
 }
 
 export type NoteRecord = CloudRecord & { kind: 'note'; value: Note | null }
-export type CloudConflict = { local?: Note; incoming: NoteRecord }
+export type CloudConflict = { local?: Note; incoming: NoteRecord; rollback?: NoteRecord }
+
+export function sameReplica(a: NoteRecord | undefined, b: NoteRecord) {
+  return a?.version === b.version && canonical(a.value) === canonical(b.value)
+}
 
 // Reconcile the common ancestor, the current device and the server. Stage
 // navigation alone shouldn't cause a conflicting edit to a substantive draft.
