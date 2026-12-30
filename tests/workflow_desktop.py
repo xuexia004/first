@@ -103,6 +103,12 @@ def exercise(p, fixture):
     p.goto(ORIGIN + "/")
     pi = p.locator(".pi-shell")
     approval = p.get_by_role("checkbox", name="我已审阅改动、验证结果和 PR 内容")
+
+    def assert_linked():
+        expect(p.locator(".pr-record")).to_contain_text("Review PR 72")
+        expect(approval).to_have_count(0)
+        expect(p.locator("a.wide")).to_have_count(0)
+
     # A pending issue requires a successful lookup before a Pi write can be acknowledged.
     fixture.unavailable = True
     button("核实并进入工作区").wait_for()
@@ -203,8 +209,17 @@ def exercise(p, fixture):
     ask("分析当前 Issue")
     expect(pi.locator(".pi-answer").last).to_contain_text("@alice")
     step("PR 与跟进")
-    expect(approval).to_be_disabled()
+    assert_linked()
     expect(button("导出记录")).to_be_disabled()
+    # The review card is present but disabled only on an unlinked, stale issue.
+    button("解除关联").click()
+    expect(approval).to_be_visible()
+    expect(approval).to_be_disabled()
+    expect(p.locator("a.wide")).to_have_count(0)
+    p.get_by_label("PR 链接或编号").fill("72")
+    button("关联 PR").click()
+    assert_linked()
+    expect(memo).to_have_value("For 72 only")
     step("核对与沟通")
     button("刷新证据").click()
     confirm_evidence()
@@ -220,10 +235,9 @@ def exercise(p, fixture):
     step("PR 与跟进")
     p.reload()
     expect(p.locator(".workspace")).to_contain_text("这条 Issue 已关闭")
-    expect(approval).to_be_disabled()
+    assert_linked()
     expect(button("复制正文")).to_be_disabled()
     expect(button("导出记录")).to_be_disabled()
-    expect(p.locator("a.wide")).to_have_count(0)
     assert not fixture.unexpected, fixture.unexpected
 
 
