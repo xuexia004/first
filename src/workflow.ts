@@ -1,10 +1,10 @@
-import { patchHash } from './verification'
+import { patchHash } from './verification.ts'
 import type { Issue } from './types'
 import type { Note } from './model'
 import type { Thread } from './discovery'
-import { draftText, prStatus } from './recommend'
-import { evidenceWarning, generatePR, reviewDraft, bilingualDraft, type BilingualCopy, type ChineseReview, type DraftBasis } from './prDraft'
-export { generatePR } from './prDraft'
+import { draftText, prStatus } from './recommend.ts'
+import { evidenceWarning, generatePR, reviewDraft, bilingualDraft, type BilingualCopy, type ChineseReview, type DraftBasis } from './prDraft.ts'
+export { generatePR } from './prDraft.ts'
 
 export type Stage = 0 | 1 | 2 | 3 | 4
 export const stages = ['核对与沟通', '源码调查', '复现与修改', '回归验证', 'PR 与跟进']
@@ -30,6 +30,7 @@ export type Check = {
   result?: Run
 }
 export type Work = {
+  codex?: import('./codexTask').CodexWork
   graph?: import('./graphTypes').GraphReport
   otherFiles?: WorkFile[]
   evidenceAlert?: EvidenceAlert
@@ -130,13 +131,17 @@ export function evidenceNotice(issue: Issue, work: Work) {
 
 export function progress(work: Work, verified: number[], issue: Issue) {
   const step1 = !evidenceNotice(issue, work) && [0, 1, 2].every((i) => verified.includes(i))
-  const step2 = !!work.path && work.original !== undefined && !!work.summary?.trim()
-  const step3 = !!work.check?.patch && !!work.before?.trim()
+  const accepted = work.codex?.report
+  const step2 = (work.codex ? !!accepted && work.codex.task.baseSha === work.ref &&
+    work.codex.task.repo === issue.repo && work.codex.task.issue === issue.number &&
+    work.codex.updatedAt === issue.updatedAt && accepted.patchSha256 === work.check?.digest
+    : !!work.path && work.original !== undefined) && !!work.summary?.trim()
+  const step3 = !!work.check?.patch && !!work.before?.trim() && (!work.codex || step2)
   const passed = !!work.check?.checks.length && work.check.checks.every((c) => c.passed)
   const step4 =
     step3 &&
     passed &&
-    !!work.after?.trim() && !evidenceWarning(work.publicVerification) &&
+    !!work.after?.trim() && !evidenceWarning(work.publicVerification) && (!work.codex || !!work.publicVerification?.trim()) &&
     ((work.outcome === 'pass' && !!work.command?.trim()) || work.outcome === 'skip')
   return [step1, step2, step3, step4, !!work.pr?.tracked]
 }
@@ -270,7 +275,7 @@ export async function composePR(issue: Issue, work: Work, provider: string, sign
   const warning = evidenceWarning(work.publicVerification)
   if (warning) throw Error(warning)
   const copy = await api<BilingualCopy>('pr-draft', {
-    mode: 'compose', provider, title: issue.title, summary: work.summary, path: work.check?.paths?.join(', ') || work.path,
+    mode: 'compose', provider, title: issue.title, summary: work.summary, path: work.check?.paths?.join(', ').slice(0, 1024) || work.path,
     ...(work.publicVerification?.trim() && { verification: work.publicVerification.trim() }),
   }, AbortSignal.any([signal, AbortSignal.timeout(88000)]))
   return bilingualDraft(issue, work, copy)
@@ -312,6 +317,8 @@ export function contributionReport(i: Issue, w: Work, verified: number[], draft?
       stages.map((name, k) => '- [' + (done[k] ? 'x' : ' ') + '] ' + name).join('\n'),
       notice || (!i.demo && prReminder(i)),
       '## 调查记录',
+      w.codex?.report && '外部修改 · ' + (w.codex.report.mode === 'codex' ? 'Codex CLI' : '人工回收') +
+        ' · SHA-256 ' + w.codex.report.patchSha256,
       w.graph?.guide?.caution,
       w.graph?.guide?.caution && w.graph.guide.url + '#L' + w.graph.guide.line,
       w.graph && 'CodeGraph · ' + w.graph.index.ref + ' · ' + w.graph.summary,

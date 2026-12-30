@@ -45,7 +45,7 @@ import { issueId } from './model'
 import GraphInvestigation from './GraphInvestigation'
 import { CodeLines, DirectoryList, type Directory, type Revision } from './SourceBrowser'
 
-function useJob() {
+export function useJob() {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const active = useRef(true)
@@ -82,7 +82,7 @@ function useJob() {
   return { run, busy: !!busy, status }
 }
 
-function Panel({
+export function Panel({
   icon,
   title,
   tools,
@@ -761,14 +761,40 @@ export function Changes(props: StepProps & { committed: CommitCheck }) {
   )
 }
 
-function Diff({ text }: { text: string }) {
+export function Diff({ text, paths }: { text: string; paths?: string[] }) {
+  const [file, setFile] = useState('')
+  const selected = paths?.indexOf(file) ?? -1
+  const partial = selected >= 0 ? text.split(/(?=^diff --git )/m)[selected] : undefined
+  return <>
+    {paths && paths.length > 1 && <label className="work-field">
+      按文件审阅
+      <select className="diff-picker" value={file} onChange={e => setFile(e.target.value)}>
+        <option value="">全部 {paths.length} 个文件</option>
+        {paths.map(p => <option value={p} key={p}>{p}</option>)}
+      </select>
+    </label>}
+    <DiffLines key={file} text={partial ?? text} />
+  </>
+}
+
+function DiffLines({ text }: { text: string }) {
+  const [page, setPage] = useState(0)
+  const lines = text.split('\n')
+  const count = 800
+  const start = Math.min(page, Math.floor((lines.length - 1) / count)) * count
   return (
-    <pre className="diff">
-      {text.split('\n').map((line, i) => (
+    <>
+    {lines.length > count && <div className="codex-actions">
+      <button className="btn" disabled={!start} onClick={() => setPage(start / count - 1)}>上一段</button>
+      <span>{start + 1}–{Math.min(lines.length, start + count)} / {lines.length} 行</span>
+      <button className="btn" disabled={start + count >= lines.length} onClick={() => setPage(start / count + 1)}>下一段</button>
+    </div>}
+    <pre className="diff" key={start}>
+      {lines.slice(start, start + count).map((line, i) => (
         <span
           key={i}
           className={
-            i < 2 || line.startsWith('@@')
+            /^(?:diff --git |index |@@|--- |\+\+\+ )/.test(line)
               ? 'hunk'
               : line.startsWith('+')
                 ? 'add'
@@ -781,6 +807,7 @@ function Diff({ text }: { text: string }) {
         </span>
       ))}
     </pre>
+    </>
   )
 }
 
@@ -813,7 +840,7 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
           </button>
         }
       >
-        <Diff text={check.patch} />
+        <Diff text={check.patch} paths={w.codex?.report?.paths} />
         <div className="check-results">
           {check.checks.map((c) => (
             <div key={c.name}>
@@ -850,6 +877,17 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
           </>
         ) : (
           <>
+            {w.codex?.report ? <>
+            <p className="explain">已核对任务与补丁。请在相同基线上独立复测，填写下方记录。外部报告不会自动标记通过。</p>
+            <details>
+              <summary>查看外部测试和风险 · {w.codex.report.tests.length} 条测试记录</summary>
+              {w.codex.report.tests.map((t, k) => <pre className="log" key={k}>{t.status} · {t.command}{'\n'}{t.detail}</pre>)}
+              {w.codex.report.risks.map((r, k) => <p className="pr-alert" key={k}>{r}</p>)}
+            </details>
+            <label className="work-field">修改摘要
+              <textarea maxLength={2000} value={w.summary ?? ''} onChange={e => update({ summary: e.target.value })} />
+            </label>
+            </> : <>
             <p className="explain">
               请导入容器或本机验证记录，也可以手动填写。
               验证命令和原始记录仅保存在本机。公开说明请在 PR 草稿中另写。
@@ -902,6 +940,7 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
                 {downloadName(issue, w.ref, 'patch', w.check?.digest)}，再执行 git apply {downloadName(issue, w.ref, 'patch', w.check?.digest)}，检查、提交并推送。
               </p>
             </details>
+            </>}
             <p className="run-origin">
               {w.origin === 'docker' ? '容器记录 · 提交及补丁匹配' : w.origin === 'local' ? '本机记录 · 提交、补丁与断言匹配' : '手动记录'}
             </p>
@@ -951,11 +990,12 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
             </div>
             {w.outcome && <>
               <label className="work-field">
-                公开验证摘要（英文）
+                公开验证摘要（英文）{w.codex && <span aria-hidden="true"> *</span>}
                 <textarea maxLength={900} value={w.publicVerification ?? ''}
                   placeholder="Describe what failed before the change and what passed afterwards."
                   onChange={e => update({ publicVerification: e.target.value })} />
               </label>
+              {w.codex && !w.publicVerification?.trim() && <p className="explain">请填写已独立核实的测试结果或未运行的原因。</p>}
               {evidenceWarning(w.publicVerification) && <p role="alert" className="error">{evidenceWarning(w.publicVerification)}</p>}
               <p className="explain">此摘要会进入 PR，并在生成双语稿时发给模型。请勿填写凭据、私人路径或原始日志。</p>
               <label className="check">

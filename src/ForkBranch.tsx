@@ -45,9 +45,11 @@ export function ForkBranch({ issue, work, fork, head, ready, associate, onMatch,
     } catch { toast('无法复制，仍可手动推送并核对分支。') }
   }
   return <>
-    <p className="pr-hint">在 ContribLens 目录运行复制的命令。把 ./project 改为干净检出目录，核对补丁路径。确认差异后才会提交并推送到新分支。</p>
+    <p className="pr-hint">{work.codex
+      ? '请先在独立检出中复核补丁、测试和上游贡献要求。确认要发布时，手动推送至个人 Fork 的新分支，再核对远端。'
+      : '在 ContribLens 目录运行复制的命令。把 ./project 改为干净检出目录，核对补丁路径。确认差异后才会提交并推送到新分支。'}</p>
     <div className="pr-line">
-      {safe && ready && work.check?.patch && /^[a-f0-9]{40}$/i.test(work.ref ?? '') &&
+      {!work.codex && safe && ready && work.check?.patch && /^[a-f0-9]{40}$/i.test(work.ref ?? '') &&
         <button className="btn" onClick={copy}>复制推送命令</button>}
       <button className="btn" disabled={busy} onClick={() => setLookup(x => x + 1)}>
         {busy ? '正在查询…' : '核对分支并查找 PR'}

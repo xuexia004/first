@@ -149,6 +149,37 @@
 .stage-panel {
   overflow: hidden;
 }
+.codex-launch {
+  display: grid;
+  gap: 16px;
+  padding: 18px 22px;
+  margin-bottom: 20px;
+}
+.codex-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  font-size: 14px;
+}
+.codex-actions > span { color: var(--muted); }
+.codex-launch > .codex-actions:first-child > svg { color: var(--accent); }
+.codex-launch > .codex-actions:first-child > button { margin-left: auto; }
+.codex-grid .panel-inner { overflow-wrap: anywhere; }
+.codex-grid .log { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 330px; overflow: auto; }
+.codex-grid .panel-inner details summary { cursor: pointer; }
+.codex-grid details[open] summary { margin-bottom: 10px; }
+.codex-grid .chosen-summary { font-size: 14px; }
+.diff-picker {
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: inherit;
+  font: inherit;
+  background: #fffdf9;
+  border: 1px solid var(--line);
+}
 .stage-panel header {
   min-height: 65px;
   padding: 16px 24px;

@@ -1,4 +1,4 @@
 interface:
   display_name: "ContribLens 贡献流程验收"
-  short_description: "在 Edge 中验证贡献流程，追踪 PR 评审与合并，核对专用 Fork 清理状态"
-  default_prompt: "使用 $contriblens-edge 在 Edge 中验收 ContribLens，核对真实补丁和 PR 进度。按授权范围配置合并后的专用 Fork 清理，报告核验结果并同步工作台改动。"
+  short_description: "在 Edge 中验收 Codex 任务打包、成果回收、补丁验证与 PR 跟进"
+  default_prompt: "使用 $contriblens-edge 在 Edge 中验收 ContribLens，按需打包复杂 Issue 交给本机 Codex，独立验证补丁和双语草稿，按授权范围跟进 PR 与清理专用 Fork，最后同步工作台改动。"

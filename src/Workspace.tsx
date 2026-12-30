@@ -13,6 +13,7 @@ import {
 import { SaveButton, SourceLink } from './IssueList'
 import { Review } from './Review'
 import { Investigation, Changes, Verification } from './Steps'
+import { CodexPanel } from './CodexPanel'
 import { PullRequest } from './PullRequest'
 import {
   contributionReport,
@@ -90,6 +91,8 @@ export function Workspace(props: WorkspaceProps) {
       {step !== 0 && notice && (
         <p role="alert" className="pr-alert">{notice} <button className="text-btn" onClick={() => go(0)}>返回核对</button></p>
       )}
+      {step > 2 && work.codex && work.codex.updatedAt !== issue.updatedAt &&
+        <p role="alert" className="pr-alert">当前成果基于旧版 Issue。<button className="text-btn" onClick={() => go(1)}>回到任务包</button></p>}
       <div className="flow" aria-label="贡献步骤">
         {stages.map((s, k) => (
           <button
@@ -105,8 +108,10 @@ export function Workspace(props: WorkspaceProps) {
         ))}
       </div>
       {step === 0 && <Review {...props} />}
-      {step === 1 && <Investigation {...common} />}
-      {step === 2 && <Changes {...common} committed={props.committed} />}
+      {(step === 1 || (step === 2 && work.codex)) && !issue.demo &&
+        <CodexPanel {...common} key={issueId(issue)} verified={done[0] && !props.refreshing} />}
+      {step === 1 && !work.codex && <Investigation {...common} />}
+      {step === 2 && !work.codex && <Changes {...common} committed={props.committed} />}
       {step === 3 && <Verification {...common} />}
       {step === 4 && <PullRequest {...common} cleanupSession={props.cleanupSession} />}
       <div className="flow-footer">

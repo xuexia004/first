@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager, contextmanager
 
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
@@ -91,6 +91,7 @@ async def payload(request, path):
     if not isinstance(data, dict):
         raise ScanError(400, "请求正文必须是 JSON 对象。")
     allowed = {
+        "/api/codex/result": {"id"},
         "/api/graph": {"repo", "ref", "action", "terms", "id"},
         "/api/agent": {"messages", "context", "tools", "provider"},
         "/api/pr-draft": {"mode", "title", "summary", "path", "body", "provider", "verification"},
@@ -135,6 +136,16 @@ def create_app(local_dir=None):
     @app.get("/api/health")
     def health():
         return {"status": "ok", "version": "0.7.0"}
+
+    if local_dir is not None:
+        from backend.codex_results import check_local_request, read_result
+
+        @app.post("/api/codex/result")
+        async def codex_result(request: Request):
+            check_local_request(request)
+            data = await payload(request, "/api/codex/result")
+            body = await run_in_threadpool(read_result, data.get("id"), _unique_fields)
+            return Response(body, media_type="application/json")
 
     @app.get("/api/assistant")
     def capabilities():

@@ -77,7 +77,7 @@ export function PRChinese({ issue, work, title, body, blocked, save }: Props) {
           {prior && <p>英文稿已变化，旧译文已隐藏。</p>}
           {provider && <div className="pr-line">
             <Select label="PR 草稿模型" variant="inline" options={options} value={provider}
-              onChange={setSelected} disabled={busy} />
+              onChange={value => { setSelected(value); setFailure('') }} disabled={busy} />
             <button className="btn" disabled={busy || blocked || !title.trim() || !body.trim()}
               onClick={() => { setFailure(''); setBusy(true) }}>
               {busy ? '正在生成…' : compose ? '生成中英草稿' : prior ? '更新中文对照' : '生成中文对照'}

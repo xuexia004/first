@@ -259,6 +259,7 @@ export function contributionTools(
   })
 
   async function investigate(signal: AbortSignal) {
+    if (work.codex) throw Error('外部任务已锁定基线。请在源码调查中查看任务包。')
     const i = await readIssue(signal)
     let extra = ''
     const request = sourceRequest(text, i.repo)
@@ -357,6 +358,7 @@ export function contributionTools(
     '准备候选改动',
     '为演示或已选文件提出单文件改动，不直接写入。',
     async (signal) => {
+      if (work.codex) throw Error('Codex 任务需从工作区回收补丁。')
       const i = await readIssue(signal)
       if (i.demo) {
         if (!candidate) await investigate(signal)
@@ -383,6 +385,10 @@ export function contributionTools(
     '生成差异并检查',
     '检查当前改动、静态问题及已有回归记录。演示会对比文档修改前后。',
     async (signal) => {
+      if (work.codex) {
+        findings.next = work.codex.report ? 3 : 2
+        return work.codex.report ? '已校验外部任务和补丁，请独立复核测试。' : '等待回收 Codex 结果。'
+      }
       const i = issue()
       const base = candidate ?? work
       const next = edited ?? base.edited ?? base.original

@@ -326,7 +326,7 @@ export function IssueDetail({
         <SourceLink issue={issue} />
       </div>
       <h2 title={issue.title}>{issue.title}</h2>
-      <div className="issue-stamp">
+      <div className="issue-stamp" id="issue-selection">
         #{issue.number} · {issue.comments} 条评论 · 更新于 {dateText(issue.updatedAt)}
       </div>
       <Repository issue={issue} />
@@ -374,13 +374,13 @@ export function IssueDetail({
           </strong>
         </div>
       </div>
-      <button className="btn primary wide" disabled={opening} onClick={review}>
+      <button className="btn primary wide" disabled={opening} onClick={review} aria-describedby="issue-selection">
         {opening
           ? '正在核实 GitHub 记录…'
           : inProgress && !drafts
             ? '继续处理 · ' + stages[resume ?? 0]
             : issue.pending
-              ? '核实并进入工作区'
+              ? <>核实并进入工作区 <span aria-hidden="true">#{issue.number}</span></>
               : drafts
                 ? '继续编辑草稿'
                 : resume
