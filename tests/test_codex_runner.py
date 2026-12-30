@@ -187,6 +187,17 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.code.read_bytes(), b"print(0)")
         self.assertIn("+print(6)", json.loads(self.out.read_text(encoding="utf-8"))["patch"])
 
+    def test_collect_accepts_public_links_but_blocks_local_paths_and_credentials(self):
+        self.code.write_bytes(b"print(1)")
+        report = self.home / "report.json"
+        for scheme in ("http", "https"):
+            verification = f"Tests passed. {scheme}://github.com/org/app/actions/runs/123"
+            report.write_text(json.dumps({**REPORT, "verification": verification}))
+            self.assertEqual(self.run_task("--collect", "--report", str(report))["verification"], verification)
+        for text in ("See C:/project/app.py", "(D:\\src\\file)", "https://user:password@example.org/", "Bearer secret"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                runner.validate_report({**REPORT, "verification": text})
+
     def test_reject_bad_or_private_report(self):
         for fields in [{"verification": "仅本地"}, {"verification": "Used /home/user/project"},
                        {"verification": "Ran C:\\example\\script"}, {"summary": ""},

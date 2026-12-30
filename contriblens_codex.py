@@ -23,7 +23,8 @@ MAX_RESULT = 3 * 1024 * 1024
 SENSITIVE = re.compile(r"-----BEGIN [ A-Z]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_|sk-)[\w-]{16,}", re.I)
 UNSAFE_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
 UNSAFE_PUBLIC = re.compile(
-    r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]|[a-z]:[\\/]|/(?:home|Users)/"
+    r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]|\b[a-z]:[\\/]|/(?:home|Users)/"
+    r"|https?://[^/\s?#]+@"
     r"|gh[pousr]_|github_pat_|sk-[a-z0-9]{12}|bearer\s+\S+|BEGIN [A-Z ]*PRIVATE KEY", re.I)
 DEVICE = re.compile(r"^(?:con|prn|aux|nul|(?:com|lpt)[1-9])(?:\.|$)|^\.?git~[0-9]+$", re.I)
 PROTECTED = {

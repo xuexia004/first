@@ -7,7 +7,7 @@ const han = /\p{Script=Han}/u
 
 export function evidenceWarning(text = '') {
   if (/\p{Script=Han}/u.test(text)) return '请用英文填写公开摘要，中文说明可保留在本地验证记录。'
-  if (/(?:[A-Z]:[\\/]|\/(?:home|Users)\/|gh[pousr]_|github_pat_|sk-[a-z0-9]{12}|bearer\s+\S+|BEGIN [A-Z ]*PRIVATE KEY)/i.test(text))
+  if (/(?:\b[A-Z]:[\\/]|\/(?:home|Users)\/|https?:\/\/[^/\s?#]+@|gh[pousr]_|github_pat_|sk-[a-z0-9]{12}|bearer\s+\S+|BEGIN [A-Z ]*PRIVATE KEY)/i.test(text))
     return '摘要可能包含本地路径或凭据，请移除后再公开。'
   return ''
 }

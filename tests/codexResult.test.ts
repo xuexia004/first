@@ -88,6 +88,15 @@ test('reject malformed or unsupported Git changes despite a matching digest', as
   ]) await assert.rejects(parseCodexResult(await result(patch), task))
 })
 
+test('public verification accepts web links but rejects drive paths and credentials', async () => {
+  for (const scheme of ['http', 'https']) {
+    const verification = scheme + '://github.com/org/app/actions/runs/123'
+    assert.equal((await parseCodexResult(await result(original, ['one'], { verification }), task)).verification, verification)
+  }
+  for (const verification of ['See C:/project/app.py', '(d:\\file)', 'https://user:password@example.org/', 'Bearer secret'])
+    await assert.rejects(parseCodexResult(await result(original, ['one'], { verification }), task))
+})
+
 test('limit UTF-8 sizes, report shape and public verification', async () => {
   await assert.rejects(parseCodexResult('中'.repeat(1024 * 1024 + 1), task), /3 MiB/)
   await assert.rejects(parseCodexResult(await result(original.replace('new', '中'.repeat(700000))), task), /2 MiB/)
