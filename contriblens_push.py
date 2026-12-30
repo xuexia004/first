@@ -39,7 +39,8 @@ def publish(args):
     }}
 
     def git(*cmd, data=None):
-        return subprocess.run(["git", "-c", "core.autocrlf=false", *cmd], cwd=args.repo,
+        # Use the checkout's own line-ending rules for both status and apply --index.
+        return subprocess.run(["git", *cmd], cwd=args.repo,
                               input=data, stdout=subprocess.PIPE, check=True, timeout=120, env=env).stdout
 
     with args.patch.open("rb") as stream:
