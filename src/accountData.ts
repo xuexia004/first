@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { putRecord, type ActiveSession, type CloudRecord, type CloudStatus } from './cloudSync'
 import { type Trace } from './pi'
 import { defaultSkills, localKey, useLocal } from './model'
+import { mergeProfileEdit } from './profileMerge'
 
 export type Turn = { q: string; answer: string; trace: Trace[]; error?: boolean; mode: string; context?: string }
-type Item = CloudRecord & { dirty?: boolean; conflict?: CloudRecord; failed?: boolean }
+type Item = CloudRecord & { dirty?: boolean; conflict?: CloudRecord; failed?: boolean; otherTab?: Profile }
 type Store = Record<string, Item>
 export type Profile = {
   skills: string[]
@@ -107,7 +108,18 @@ export function useAccountData(session?: ActiveSession) {
     }
   }, [session, refreshConsent])
 
+  // Keep the shared read/modify/write synchronous within an account-scoped
+  // lock. Network requests never hold the lock.
+  async function withOutbox<T>(fn: () => T) {
+    return navigator.locks ? navigator.locks.request(key, fn) : fn()
+  }
+
   function publish() {
+    render(n => n + 1)
+    void withOutbox(() => persist()).catch(() => setStorageError(true))
+  }
+
+  function persist() {
     render(n => n + 1)
     // Offline edits survive navigation. Acknowledged conversations live on the server.
     try {
@@ -117,6 +129,17 @@ export function useAccountData(session?: ActiveSession) {
       const next: Record<string, string> = {}
       let changed = false
       for (const [k, item] of Object.entries(data.current)) {
+        // A late failed PUT (or ack) must not replace a newer offline edit
+        // written by a different tab while it was in flight.
+        if (k === profile && JSON.stringify(pending[k]) !== previous[k]) {
+          if (pending[k]) {
+            data.current[k] = pending[k]
+            next[k] = JSON.stringify(pending[k])
+          } else if (previous[k]) {
+            delete data.current[k]
+          }
+          continue
+        }
         if (item.dirty) {
           next[k] = JSON.stringify(item)
           if (next[k] !== previous[k]) {
@@ -134,12 +157,17 @@ export function useAccountData(session?: ActiveSession) {
       }
       written.current = next
       setStorageError(false)
-    } catch { setStorageError(true) }
+      return true
+    } catch {
+      setStorageError(true)
+      return false
+    }
   }
 
   function receive(record: CloudRecord) {
     const k = id(record)
     const item = data.current[k]
+    if (item?.otherTab) return
     if (item && record.version <= item.version) return
     if (item?.dirty && !equal(item, record)) {
       data.current[k] = { ...item, conflict: record }
@@ -151,10 +179,10 @@ export function useAccountData(session?: ActiveSession) {
 
   async function flush(k: string) {
     const store = data.current
-    if (!session || sending.current.has(k) || !store[k].dirty || store[k].conflict) return
+    if (!session || sending.current.has(k) || !store[k].dirty || store[k].conflict || store[k].otherTab) return
     sending.current.add(k)
     try {
-      while (store[k].dirty && !store[k].conflict) {
+      while (store[k]?.dirty && !store[k].conflict && !store[k].otherTab) {
         const sent = store[k]
         // A storage event can arrive after a pending turn, retry or conflict
         // resolution. Re-check the device setting immediately before each PUT.
@@ -162,6 +190,7 @@ export function useAccountData(session?: ActiveSession) {
         if (chat && (!sharing || !allowsChatSync(session))) break
         const signal = chat ? (uploads.current ??= new AbortController()).signal : undefined
         const { record, conflict } = await putRecord(session, project(sent), signal)
+        if (!store[k] || store[k].otherTab) break
         if (conflict) {
           // A restored database may have an earlier revision. Never spin on a 409.
           const latest = store[k]
@@ -173,7 +202,7 @@ export function useAccountData(session?: ActiveSession) {
         }
       }
     } catch (error) {
-      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+      if (store[k] && !(error instanceof DOMException && error.name === 'AbortError')) {
         store[k] = { ...store[k], failed: true }
       }
     } finally {
@@ -224,10 +253,40 @@ export function useAccountData(session?: ActiveSession) {
     return readProfile(record ? record.value : { skills, ...settings })
   }
 
-  function saveProfile(patch: Partial<Profile>) {
-    const next = { ...currentProfile(), ...patch }
-    storeProfile(next)
-    if (session) edit(profile, next)
+  async function saveProfile(patch: Partial<Profile>, base: Partial<Profile>) {
+    if (!session) {
+      storeProfile({ ...currentProfile(), ...patch })
+      return 'saved'
+    }
+    try {
+      return await withOutbox(() => {
+        if (session.ended?.aborted) return 'failed'
+        const pending = readPending(key)[profile]
+        const latest = pending ?? data.current[profile]
+        // This save or subsequent conflict resolution uses this exact snapshot.
+        if (pending) written.current[profile] = JSON.stringify(pending)
+        else delete written.current[profile]
+        if (latest?.otherTab) {
+          data.current[profile] = latest
+          render(n => n + 1)
+          return 'blocked'
+        }
+        const current = latest ? readProfile(latest.value) : currentProfile()
+        const { value, other } = mergeProfileEdit(current, base, patch)
+        data.current[profile] = {
+          kind: 'profile', key: profile, value, version: latest?.version ?? 0, dirty: true,
+          conflict: latest?.conflict, otherTab: other,
+        }
+        if (!persist()) return 'failed'
+        storeProfile(value)
+        if (other) return 'conflict'
+        void flush(profile)
+        return 'saved'
+      })
+    } catch {
+      setStorageError(true)
+      return 'failed'
+    }
   }
 
   function conversation(context: string) {
@@ -248,8 +307,24 @@ export function useAccountData(session?: ActiveSession) {
   }
 
   const entries = Object.values(data.current).filter(item => item.kind === 'profile' || sharing)
-  const conflict = entries.find(item => item.conflict)
+  const conflict = entries.find(item => item.otherTab || item.conflict)
   function resolve(local: boolean) {
+    if (conflict?.otherTab) {
+      void withOutbox(() => {
+        const current = readPending(key)[profile]
+        if (!current || JSON.stringify(current) !== JSON.stringify(conflict)) {
+          persist()
+          return
+        }
+        const value = readProfile(local ? conflict.value : conflict.otherTab!)
+        data.current[profile] = { ...conflict, value, otherTab: undefined }
+        if (persist()) {
+          storeProfile(value)
+          void flush(profile)
+        }
+      }).catch(() => setStorageError(true))
+      return
+    }
     if (!conflict?.conflict) return
     const record = conflict.conflict
     const k = id(record)

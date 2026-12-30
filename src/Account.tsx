@@ -326,13 +326,13 @@ function SyncSettings({
             <section>
               <pre>{versionSummary(conflict.kind, conflict.value)}</pre>
               <button className="btn" onClick={() => data.resolve(true)}>
-                使用本机版本
+                {conflict.otherTab ? '使用本次保存版本' : '使用本机版本'}
               </button>
             </section>
             <section>
-              <pre>{versionSummary(conflict.kind, conflict.conflict?.value ?? null)}</pre>
+              <pre>{versionSummary(conflict.kind, conflict.otherTab ?? conflict.conflict?.value ?? null)}</pre>
               <button className="btn" onClick={() => data.resolve(false)}>
-                使用云端版本
+                {conflict.otherTab ? '使用另一标签页版本' : '使用云端版本'}
               </button>
             </section>
           </div>
@@ -396,13 +396,13 @@ function useEdit<T extends object>(current: T) {
   }
   const notice = stale && (
     <div className="space-warning" role="alert">
-      其他设备已修改本页设置。保存将覆盖该版本。
+      本页设置已有更新。保存时会检查冲突。
       <button className="text-btn" onClick={clear}>
         载入最新版本
       </button>
     </div>
   )
-  return { value, clear, change, notice }
+  return { value, base: edit?.base ?? current, clear, change, notice }
 }
 
 export function PersonalSpace({
@@ -432,15 +432,18 @@ export function PersonalSpace({
     [FilePenLine, '草稿', summary.filter((item) => item.draft !== undefined).length],
     [GitPullRequest, '跟进的 PR', summary.filter((item) => item.work?.pr?.tracked).length],
   ] as const
-  function saveProfile() {
-    data.saveProfile({ displayName: profile.value.displayName.trim(), bio: profile.value.bio.trim() })
-    profile.clear()
-    toast('个人资料已保存')
-  }
-  function savePreferences() {
-    data.saveProfile(prefs.value)
-    prefs.clear()
-    toast('推荐偏好已更新')
+  async function save(personal: boolean) {
+    const editor = personal ? profile : prefs
+    const value = personal ? { displayName: profile.value.displayName.trim(), bio: profile.value.bio.trim() }
+      : prefs.value
+    const result = await data.saveProfile(value, editor.base)
+    if (result === 'failed') return toast('保存失败，请检查本机存储和登录状态。')
+    if (result !== 'blocked') editor.clear()
+    if (result === 'conflict' || result === 'blocked') {
+      setTab('account')
+      return toast(result === 'blocked' ? '请先处理已有的版本冲突。' : '两个标签页修改了同一字段，请选择要保留的版本。')
+    }
+    toast(personal ? '个人资料已保存' : '推荐偏好已更新')
   }
   return (
     <main className="wrap personal">
@@ -529,7 +532,7 @@ export function PersonalSpace({
                       不会修改 GitHub 资料
                     </span>
                   )}
-                  <button className="btn primary" onClick={saveProfile}>
+                  <button className="btn primary" onClick={() => save(true)}>
                     <Check />
                     保存资料
                   </button>
@@ -559,7 +562,7 @@ export function PersonalSpace({
                 >
                   恢复默认
                 </button>
-                <button className="btn primary" onClick={savePreferences}>
+                <button className="btn primary" onClick={() => save(false)}>
                   <Check />
                   保存偏好
                 </button>
