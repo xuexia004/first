@@ -305,7 +305,7 @@ def main(argv=None):
     parser.add_argument("task", type=Path)
     parser.add_argument("--repo", type=Path, help="使用本地检出，必须匹配任务的 origin 和 HEAD")
     parser.add_argument("--collect", action="store_true", help="只回收已有修改，不启动 Codex")
-    parser.add_argument("--report", type=Path, help="手动收回时附带测试报告 JSON")
+    parser.add_argument("--report", type=Path, help="手动收回时附带检出目录外的测试报告 JSON")
     parser.add_argument("--output", type=Path, help="另存一份结果 JSON")
     parser.add_argument("--timeout", type=int, default=1800, help="Codex 最长执行秒数，默认 1800")
     args = parser.parse_args(argv)
@@ -328,6 +328,11 @@ def main(argv=None):
     if args.output and (not args.output.parent.is_dir() or args.output.is_dir()):
         raise ValueError("--output 需要指定已有目录下的 JSON 文件名。")
     if args.collect:
+        # Untracked files are part of the patch. Don't publish local metadata
+        # or silently drop a tracked source file the caller used as a report.
+        for path, label in ((args.report, "--report 测试报告"), (args.task, "任务包")):
+            if path and (path.resolve().is_relative_to(repo) or Path(os.path.abspath(path)).is_relative_to(repo)):
+                raise ValueError(f"请将{label}移到检出目录以外再收回。")
         report = (_load(args.report, 512 * 1024) if args.report else {
             "summary": "本地手动收回修改，尚未验证。", "verification": "",
             "tests": [], "risks": ["未提供测试记录"],

@@ -109,6 +109,29 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(data["tests"], REPORT["tests"])
         self.assertIn("+print(4)", data["patch"])
 
+    def test_collect_report_must_stay_outside_checkout(self):
+        report = self.repo / "report.json"
+        report.write_text(json.dumps(REPORT))
+        with contextlib.chdir(self.repo):
+            for path in ("report.json", str(report)):
+                with self.subTest(path=path), self.assertRaisesRegex(ValueError, "--report"):
+                    self.run_task("--collect", "--report", path)
+                self.assertFalse(self.out.exists())
+            self.code.write_bytes(b"print(42)")
+            self.git("add", "code.py")
+            staged = self.git("diff", "--cached")
+            with self.assertRaisesRegex(ValueError, "--report"):
+                self.run_task("--collect", "--report", "./report.json")
+            self.assertEqual(self.git("diff", "--cached"), staged)
+            report.rename(self.home / "report.json")
+            (self.repo / "new.py").write_bytes(b"print(1)\n")
+            data = self.run_task("--collect", "--report", "../report.json")
+            self.assertEqual(data["tests"], REPORT["tests"])
+            self.assertNotIn("report.json", data["patch"])
+            self.assertIn("new.py", data["patch"])
+            self.assertIn("+print(42)", data["patch"])
+            self.assertEqual(self.git("diff", "--cached"), staged)
+
     def test_agent_disabled_for_mismatch_and_dirty_repo(self):
         with patch.object(runner, "run_codex") as agent:
             self.code.write_bytes(b"changed")
