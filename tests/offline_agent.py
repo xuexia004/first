@@ -13,18 +13,29 @@ TOOLS = {
 }
 
 
+REPAIR = ("inspect_issue", "find_source", "suggest_patch")
+PLANS = {question: (tool,) for question, tool in TOOLS.items()}
+PLANS.update({"演练修复与验证": REPAIR, "全流程演练修复与验证": REPAIR})
+
+
+def next_tool(messages, available):
+    # A request includes older conversations. Only the most recent scripted
+    # question starts a plan. Pi removes executed tools from the next offer.
+    for index in reversed(range(len(messages))):
+        message = messages[index]
+        if message["role"] == "user" and message["content"] in PLANS:
+            plan = PLANS[message["content"]]
+            break
+    else:
+        raise AssertionError("Missing scripted user request")
+    step = sum(item["role"] == "assistant" for item in messages[index + 1:])
+    remaining = set(plan).intersection(available)
+    assert step <= len(plan) and remaining == set(plan[step:]), (plan, step, available)
+    return plan[step] if step < len(plan) else ""
+
+
 def respond(route):
     data = route.request.post_data_json
     last = data["messages"][-1]["content"]
-    if last == "演练修复与验证":
-        tool = "inspect_issue"
-    elif last.startswith("候选项数据"):
-        tool = ""
-    elif last.startswith("工具返回的数据"):
-        previous = data["messages"][-2]["content"]
-        demo = any(item["content"] == "演练修复与验证" for item in data["messages"])
-        tool = {"已调用 inspect_issue": "find_source", "已调用 find_source": "suggest_patch"}.get(previous, "") if demo else ""
-    else:
-        tool = TOOLS[last]
-    assert not tool or tool in {t["name"] for t in data["tools"]}
+    tool = next_tool(data["messages"], {t["name"] for t in data["tools"]})
     route.fulfill(json={"tool": tool, "text": "" if tool else last})

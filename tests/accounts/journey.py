@@ -27,15 +27,15 @@ def completion(payload, messages, schema):
     issue = json.loads(snapshot["workspace"])["issue"]
     assert issue["demo"] and issue["number"] == 218
     last = messages[-1]["content"]
+    offered = schema["properties"]["tool"]["enum"]
     if last == "演练修复与验证":
+        assert "suggest_patch" in offered and "check_patch" in offered
         return {"tool": "suggest_patch", "text": ""}
-    if messages[-2]["content"] == "已调用 check_patch":
-        return {"tool": "", "text": last}
     if last in (QUESTION, "分析当前 Issue"):
-        assert "inspect_issue" in schema["properties"]["tool"]["enum"]
+        assert "inspect_issue" in offered
         result = {"tool": "inspect_issue", "text": ""}
     else:
-        assert messages[-2]["content"] == "已调用 inspect_issue"
+        assert "inspect_issue" not in offered and messages[-2]["role"] == "assistant"
         assert "负责人 · 暂未指派" in last and "关联 PR · 暂未发现" in last
         assert "session read timeout" in last and "HTTP connection timeout" in last
         result = {"tool": "", "text": ANSWER}
