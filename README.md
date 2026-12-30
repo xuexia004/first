@@ -373,6 +373,13 @@ python3 -B tests/page_speed.py 'http://127.0.0.1:3000/?demo=1'
 
 ### 账号与数据库验收
 
+本机恢复与多标签页验收可直接使用临时 SQLite，先构建前端并安装 Playwright。脚本会自行启动独立服务。Windows 可把浏览器路径替换为 `"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"`。
+
+```sh
+python -B tests/accounts/restore_journey.py /usr/bin/chromium
+python -B tests/accounts/profile_tabs.py /usr/bin/chromium
+```
+
 使用**专用测试数据库**，先设置 `DATABASE_URL` 并执行 `alembic upgrade head`。浏览器验收会写入随机测试用户及样例记录。测试进程临时替换 GitHub 授权页面、令牌交换和模型响应，实际运行 FastAPI、PostgreSQL、Pi 工具和 Chromium，不需要真实 OAuth 密钥。替身不包含在部署镜像里。
 
 ```sh
@@ -410,6 +417,8 @@ docker run -d --name contriblens-v05 --restart unless-stopped \
 ```sh
 python3 -B tests/graph_journey.py /usr/bin/chromium
 python3 -B tests/agent_desktop.py /usr/bin/chromium
+python3 -B tests/codex_desktop.py /usr/bin/chromium
+python3 -B tests/tracking_desktop.py /usr/bin/chromium
 python3 -B tests/dev_proxy.py /usr/bin/chromium
 python3 -B tests/feed_desktop.py /usr/bin/chromium
 python3 -B tests/menus_desktop.py /usr/bin/chromium
