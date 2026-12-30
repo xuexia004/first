@@ -221,6 +221,14 @@ export function switchFile(w: Work, file: WorkFile): Partial<Work> {
     otherFiles: remaining, suggested: undefined }
 }
 
+// Verification belongs to the entire diff at its base revision. An untouched
+// active file can have either an absent edit or its original text.
+export function recheckedWork(previous: Work, base: Work, check: Check): Work {
+  const same = previous.ref === base.ref && previous.check?.patch === check.patch &&
+    previous.command === base.command && previous.before === base.before
+  return { ...base, ...(!same && resetRun), check }
+}
+
 export async function checkFile(issue: Issue, w: Work, edited: string, signal?: AbortSignal) {
   const files = (issue.demo ? workFiles({ ...w, edited }) : modifiedFiles({ ...w, edited })).sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
   if (!files.length) throw Error('当前还没有改动。')

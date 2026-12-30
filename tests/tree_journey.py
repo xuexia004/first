@@ -140,6 +140,16 @@ def exercise(browser, dist, width, output):
     editor = page.get_by_label("文件内容")
     expect(editor).to_have_value("Hello")
     editor.fill("Document tracing\n")
+    if width == 1440:
+        button("生成补丁并检查").click()
+        expect(page.locator(".diff")).to_contain_text("+Document tracing")
+        step("回归验证")
+        page.get_by_label("验证命令", exact=True).fill("python -m unittest")
+        page.get_by_role("textbox", name="修改前", exact=True).fill("Missing docs")
+        page.get_by_label("修改后或跳过原因").fill("Updated docs")
+        button("通过").click()
+        page.get_by_label("公开验证摘要").fill("Documentation check passed.")
+        step("复现与修改")
     button("添加或查看文件").click()
     summary.fill("Keep trace IDs in the client and document them.")
     button("浏览目录").click()
@@ -150,6 +160,27 @@ def exercise(browser, dist, width, output):
     step("复现与修改")
     expect(page.locator(".patch-files")).to_contain_text("1 / 2")
     expect(editor).to_have_value(SOURCE)
+    if width == 1440:
+        button("Pi Agent 助手").click()
+        field = page.get_by_label("向 Pi 提问")
+        field.fill("检查当前补丁")
+        field.press("Enter")
+        button("查看验证记录").click()
+        if button("关闭助手").is_visible():
+            button("关闭助手").click()
+        for reload in (False, True):
+            if reload:
+                step("复现与修改")
+                expect(page.locator(".local-save")).to_have_text("已保存到本机")
+                page.reload()
+                step("回归验证")
+            expect(page.locator("main .result")).to_have_text("已通过")
+            expect(page.get_by_role("textbox", name="修改前", exact=True)).to_have_value("Missing docs")
+            expect(page.get_by_label("修改后或跳过原因")).to_have_value("Updated docs")
+            expect(page.get_by_label("公开验证摘要")).to_have_value("Documentation check passed.")
+        calls = [body for path, body in fixture.calls if path == "/api/lab"]
+        assert len(calls) == 2 and calls[0] == calls[1]
+        step("复现与修改")
     edited = SOURCE.replace("line_402 = 402", "line_402 = 42")
     saved_state = page.locator(".local-save")
     expect(saved_state).to_have_text("已保存到本机")
@@ -176,6 +207,7 @@ def exercise(browser, dist, width, output):
     expect(editor).to_have_value(edited)
     assert page.evaluate("document.body.scrollWidth <= innerWidth")
     # An interrupted second check must not leave the first diff ready to publish.
+    start = len(fixture.calls)
     fixture.fail_path = "src/trace.py"
     check = button("生成补丁并检查")
     download = button("下载补丁")
@@ -188,7 +220,7 @@ def exercise(browser, dist, width, output):
     with page.expect_download() as saved:
         download.click()
     patch = saved.value.path().read_text(encoding="utf-8")
-    calls = [body for path, body in fixture.calls if path == "/api/lab"]
+    calls = [body for path, body in fixture.calls[start:] if path == "/api/lab"]
     assert [body["path"] for body in calls] == ["README.md", "src/trace.py"] * 2
     assert patch == "".join(run_lab(body)["patch"] for body in calls[-2:])
     assert "+Document tracing\n--- a/src/trace.py\n" in patch
@@ -203,7 +235,7 @@ def exercise(browser, dist, width, output):
     check.click()
     expect(page.locator(".diff")).to_contain_text("src/trace.py")
     expect(page.locator(".diff")).not_to_contain_text("README.md")
-    assert len([path for path, _ in fixture.calls if path == "/api/lab"]) == 5
+    assert len([path for path, _ in fixture.calls[start:] if path == "/api/lab"]) == 5
     # A pending removal belongs to the active file and cannot travel between tabs.
     remove = button("移出当前文件")
     confirm = button("确认移出")

@@ -16,6 +16,7 @@ import {
   stages,
   states,
   checkFile,
+  recheckedWork,
   modifiedFiles,
   workFiles,
   switchFile,
@@ -405,11 +406,7 @@ export function contributionTools(
         delete findings.preview
         return '检查未通过，未应用。\n' + failed.map((c) => c.name + ' · ' + c.detail).join('\n')
       }
-      const changed = next !== work.edited || work.check?.patch !== check.patch
-      const result: Work = { ...base, edited: next, summary, step: 3, check }
-      if (changed) Object.assign(result, {
-        origin: undefined, outcome: undefined, publicVerification: undefined, after: undefined, exits: undefined, previousRun: undefined,
-      })
+      const result = recheckedWork(work, { ...base, edited: next, summary, step: 3 }, check)
       if (check.baseline && check.result)
         Object.assign(result, {
           origin: 'example',
@@ -438,7 +435,7 @@ export function contributionTools(
             '，修改后' +
             (check.result.passed ? '通过' : '未通过') +
             '。'
-          : changed || !result.outcome
+          : !result.outcome
             ? '尚未运行项目测试，请手动验证或导入 Docker 结果。'
             : '保留当前补丁已有的回归记录 · ' + result.outcome)
       )

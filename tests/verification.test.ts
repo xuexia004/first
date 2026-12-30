@@ -3,10 +3,26 @@ import test from 'node:test'
 import { parseRun, patchHash, downloadName } from '../src/verification.ts'
 import { sourceRequest } from '../src/sourceRequest.ts'
 import { bilingualDraft, generatePR, reviewDraft } from '../src/prDraft.ts'
-import { progress, type Work } from '../src/workflow.ts'
+import { progress, recheckedWork, type Work } from '../src/workflow.ts'
 import type { Issue } from '../src/types.ts'
 
 const issue = { repo: 'user/repo', number: 3, title: 'cli' } as Issue
+test('checking an untouched active file preserves evidence only for the same revision, diff and baseline', () => {
+  const check = { patch: 'README change', checks: [], added: 1, removed: 0 }
+  for (const origin of ['manual', 'local', 'docker'] as const) {
+    const work: Work = { ref: 'a', path: 'trace.py', original: 'text', check, origin,
+      otherFiles: [{ path: 'README.md', original: 'old', edited: 'new' }],
+      command: 'test', before: 'missing', after: 'verified', outcome: 'pass',
+      publicVerification: 'Passed.', exits: { before: 1, after: 0 } }
+    const selected = { ...work, edited: work.original }
+    assert.deepEqual(recheckedWork(work, selected, { ...check }), selected)
+    for (const changed of [{ ref: 'b' }, { command: 'other' }, { before: 'new' }, { patch: 'other diff' }]) {
+      const result = recheckedWork(work, { ...selected, ...changed }, { ...check, ...changed })
+      for (const field of ['outcome', 'origin', 'after', 'publicVerification', 'exits'] as const)
+        assert.equal(result[field], undefined)
+    }
+  }
+})
 test('pin exports by repository and revision, extract literal user filters', () => {
   assert.equal(downloadName(issue, 'a'.repeat(40), 'patch'), 'user-repo-issue-3-aaaaaaaaaaaa.patch')
   assert.equal(downloadName(issue, 'b'.repeat(40), 'patch', 'a'.repeat(64)),
