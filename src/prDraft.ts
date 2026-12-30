@@ -1,5 +1,6 @@
 import type { Issue } from './types'
 import type { Work } from './workflow'
+import { importedTestGap } from './verification.ts'
 
 const results = { pass: 'Passed', fail: 'Failed', skip: 'Skipped' }
 const zhResults = { pass: '通过', fail: '未通过', skip: '已跳过' }
@@ -42,11 +43,14 @@ function sections(issue: Issue, work: Work, description: string, zh = false, ver
   ].filter(Boolean).join('\n\n')
 
   const exits = (work.origin === 'docker' || work.origin === 'local') && work.exits
+  const gap = importedTestGap(work)
   const checks = check && `${check.checks.filter(c => c.passed).length}/${check.checks.length}`
   const evidence = [
-    !evidenceWarning(work.publicVerification) && work.publicVerification?.trim() && (zh ? verificationZh || work.publicVerification.trim() : work.publicVerification.trim()),
+    !gap && !evidenceWarning(work.publicVerification) && work.publicVerification?.trim() && (zh ? verificationZh || work.publicVerification.trim() : work.publicVerification.trim()),
     check?.checks.length && (zh ? `补丁检查通过 ${checks} 项` : `Patch checks: ${checks} passed`),
-    outcome && (zh ? '记录的结果为' + zhResults[outcome] : 'Reported result: ' + results[outcome]),
+    gap ? (zh ? '未验证（未发现测试或用例全部跳过）' : 'Reported result: Not verified (' +
+      (gap === 'skipped' ? 'all tests skipped' : 'no tests found') + ')')
+      : outcome && (zh ? '记录的结果为' + zhResults[outcome] : 'Reported result: ' + results[outcome]),
     exits && Number.isSafeInteger(exits.before) && (zh ? '修改前退出码 ' : 'Before: Exit ') + exits.before,
     exits && Number.isSafeInteger(exits.after) && (zh ? '修改后退出码 ' : 'After: Exit ') + exits.after,
   ].filter(Boolean)
@@ -110,7 +114,7 @@ export function reviewDraft(work: Work, generated: ReturnType<typeof generatePR>
   }
   if (conflict) body = generated.body
   // Reject contradictory generated status lines, including duplicates.
-  const status = work.outcome && results[work.outcome].toLowerCase()
+  const status = !importedTestGap(work) && work.outcome && results[work.outcome].toLowerCase()
   const inconsistent = [...body.matchAll(/Reported result:[ \t]*(Passed|Failed|Skipped)\b/gi)].some(
     (match) => match[1].toLowerCase() !== status,
   )

@@ -17,6 +17,21 @@ export async function patchHash(patch: string) {
   return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('')
 }
 
+// Check the recorded output as well as the flag: early v1/v2 records could
+// report success with every unittest case skipped. Keep the raw text intact.
+function testGap(output: string) {
+  const text = output.replace(/\x1b\[[0-9;]*m/g, '')
+  if (/\b(?:Ran 0 tests|no tests ran|collected 0 items)\b/i.test(text)) return 'empty'
+  const runs = [...text.matchAll(/\bRan (\d+) tests?\b[^\r\n]{0,80}?\s+OK\b(?:[ \t]*\(([^)\r\n]*)\))?/g)]
+  if (runs.length && runs.every(([, count, stats]) => /\bskipped=(\d+)\b/.exec(stats ?? '')?.[1] === count))
+    return 'skipped'
+}
+
+export function importedTestGap(work: Work) {
+  if ((work.origin === 'docker' || work.origin === 'local') && work.exits?.after === 0)
+    return testGap(work.after ?? '')
+}
+
 export async function parseRun(raw: string, work: Work): Promise<Partial<Work>> {
   let d
   try { d = JSON.parse(raw) } catch { throw Error('无法解析回归记录。') }
@@ -42,6 +57,7 @@ export async function parseRun(raw: string, work: Work): Promise<Partial<Work>> 
     command: d.command, origin: local ? 'local' : 'docker',
     exits: { before: runs[0].exitCode, after: runs[1].exitCode },
     runVersion: (work.runVersion ?? 0) + 1, publicVerification: undefined,
-    before: describe(runs[0]), after: describe(runs[1]), outcome: runs[1].passed ? 'pass' : 'fail',
+    before: describe(runs[0]), after: describe(runs[1]),
+    outcome: runs[1].exitCode === 0 && testGap(runs[1].output) ? undefined : runs[1].passed ? 'pass' : 'fail',
   }
 }

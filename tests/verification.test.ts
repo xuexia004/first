@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { parseRun, patchHash, downloadName } from '../src/verification.ts'
 import { sourceRequest } from '../src/sourceRequest.ts'
-import { bilingualDraft } from '../src/prDraft.ts'
-import type { Work } from '../src/workflow.ts'
+import { bilingualDraft, generatePR, reviewDraft } from '../src/prDraft.ts'
+import { progress, type Work } from '../src/workflow.ts'
 import type { Issue } from '../src/types.ts'
 
 const issue = { repo: 'user/repo', number: 3, title: 'cli' } as Issue
@@ -29,6 +29,38 @@ test('import binds SHA, bytes and assertions even on exit zero', async () => {
   for (const invalid of [{commit:'x'}, {patchSha256:'wrong'}, {result:{...failure,passed:true}},
     {result:{...run,assertions:[]}}, {baseline:{...run,assertions:[{name:'other', passed:true}]}}])
     await assert.rejects(parseRun(JSON.stringify({...data,...invalid}), work))
+})
+test('skipped-only CLI runs stay unverified even when a legacy record reports success', async () => {
+  const work = { ref: 'b'.repeat(40), check: { patch: 'patch', checks: [{ passed: true }] } } as Work
+  const run = { passed: true, output: 'ok', exitCode: 0, assertions: [{ name: 'OK', passed: true }] }
+  const digest = await patchHash('patch')
+  for (const version of [1, 2]) {
+    const data = { version, commit: work.ref, patchSha256: digest, command: 'test', baseline: run }
+    for (const output of ['Ran 1 test in 0.000s\r\n\r\nOK (skipped=1)\r\n',
+      'Ran 12 tests in 0.020s\n\nOK (skipped=12)', 'Ran 1 test\n\x1b[32mOK\x1b[0m (skipped=1)',
+      'Ran 0 tests in 0.000s\nOK']) {
+      for (const passed of [true, false]) {
+        const imported = await parseRun(JSON.stringify({ ...data, result: { ...run, output, passed } }), work)
+        assert.equal(imported.outcome, undefined)
+        assert.ok(imported.after?.endsWith(output))
+        assert.equal(imported.exits?.after, 0)
+        for (const outcome of [undefined, 'pass'] as const) {
+          const current = { ...work, ...imported, outcome, publicVerification: 'All tests passed' }
+          assert.equal(progress(current, [0, 1, 2], issue)[3], false)
+          const draft = generatePR(issue, current)
+          assert.match(draft.body, /Reported result: Not verified/)
+          assert.doesNotMatch(draft.body, /Reported result: Passed|skipped=|All tests passed/)
+          const previous = generatePR(issue, { ...current, after: 'OK', outcome: 'pass' })
+          const stale = { ...current, pr: { body: previous.body, bodyBasis: previous.basis } }
+          assert.doesNotMatch(reviewDraft(stale, draft).body, /Reported result: Passed/)
+        }
+      }
+    }
+    for (const output of ['Ran 12 tests in 0.020s\n\nOK (skipped=1)',
+      'Ran 1 test in 0.001s\nOK\nRan 1 test in 0.001s\nOK (skipped=1)']) {
+      assert.equal((await parseRun(JSON.stringify({ ...data, result: { ...run, output } }), work)).outcome, 'pass')
+    }
+  }
 })
 test('use only public proof in the English draft, translated proof stays local', () => {
   const draft = bilingualDraft(issue, { summary:'Fix', before:'PRIVATE', after:'PRIVATE',

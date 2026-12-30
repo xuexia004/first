@@ -1,4 +1,4 @@
-import { patchHash } from './verification.ts'
+import { importedTestGap, patchHash } from './verification.ts'
 import type { Issue } from './types'
 import type { Note } from './model'
 import type { Thread } from './discovery'
@@ -140,7 +140,7 @@ export function progress(work: Work, verified: number[], issue: Issue) {
   const passed = !!work.check?.checks.length && work.check.checks.every((c) => c.passed)
   const step4 =
     step3 &&
-    passed &&
+    passed && !importedTestGap(work) &&
     !!work.after?.trim() && !evidenceWarning(work.publicVerification) && (!work.codex || !!work.publicVerification?.trim()) &&
     ((work.outcome === 'pass' && !!work.command?.trim()) || work.outcome === 'skip')
   return [step1, step2, step3, step4, !!work.pr?.tracked]
@@ -276,7 +276,7 @@ export async function composePR(issue: Issue, work: Work, provider: string, sign
   if (warning) throw Error(warning)
   const copy = await api<BilingualCopy>('pr-draft', {
     mode: 'compose', provider, title: issue.title, summary: work.summary, path: work.check?.paths?.join(', ').slice(0, 1024) || work.path,
-    ...(work.publicVerification?.trim() && { verification: work.publicVerification.trim() }),
+    ...(!importedTestGap(work) && work.publicVerification?.trim() && { verification: work.publicVerification.trim() }),
   }, AbortSignal.any([signal, AbortSignal.timeout(88000)]))
   return bilingualDraft(issue, work, copy)
 }
@@ -305,7 +305,7 @@ export function contributionReport(i: Issue, w: Work, verified: number[], draft?
   const done = progress(w, verified, i)
   const notice = evidenceNotice(i, w)
   const run = w.origin === 'example' ? '内置示例' : w.origin === 'docker' ? '导入的容器记录' : w.origin === 'local' ? '导入的本机记录' : '手动记录'
-  const result = w.outcome ? { pass: '通过', fail: '未通过', skip: '已跳过' }[w.outcome] : '未验证'
+  const result = w.outcome && !importedTestGap(w) ? { pass: '通过', fail: '未通过', skip: '已跳过' }[w.outcome] : '未验证'
   const pr = generatePR(i, w)
   const review = reviewDraft(w, pr)
   const tracked = w.pr?.tracked

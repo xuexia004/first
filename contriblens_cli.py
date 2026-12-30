@@ -114,6 +114,18 @@ def _export_head(repo, dest):
     return commit
 
 
+def _no_tests(output):
+    """unittest counts skipped cases in 'Ran' and can exit zero without running a test."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    if re.search(r"\b(?:Ran 0 tests|no tests ran|collected 0 items)\b", text, re.I):
+        return True
+    runs = re.findall(r"\bRan (\d+) tests?\b[^\r\n]{0,80}?\s+OK\b(?:[ \t]*\(([^)\r\n]*)\))?", text)
+    return bool(runs) and all(
+        (skipped := re.search(r"\bskipped=(\d+)\b", stats)) and skipped[1] == count
+        for count, stats in runs
+    )
+
+
 def _run_container(directory, image, command):
     name = "contriblens-" + uuid.uuid4().hex
     # No bind mount, inherited environment, implicit image pull or host command.
@@ -153,8 +165,7 @@ def _run_container(directory, image, command):
     output = tail.decode("utf-8", "replace")
     if code < 0 or code in (125, 126, 127):
         raise ValueError(f"Docker 或回归命令未能正常启动（{code}）：{output[-1000:]}")
-    no_tests = re.search(r"\b(?:Ran 0 tests|no tests ran|collected 0 items)\b", output, re.I)
-    return {"passed": code == 0 and not no_tests, "exitCode": code, "output": output}
+    return {"passed": code == 0 and not _no_tests(output), "exitCode": code, "output": output}
 
 
 def _run_local(source, command, expected, artifact):
@@ -182,8 +193,7 @@ def _run_local(source, command, expected, artifact):
             exists = (target.is_file() and not target.is_symlink()
                       and target.resolve().is_relative_to(work.resolve()) and target.stat().st_size > 0)
             checks.append({"name": "生成非空文件 " + artifact, "passed": exists})
-        no_tests = re.search(r"\b(?:Ran 0 tests|no tests ran|collected 0 items)\b", output, re.I)
-        passed = run.returncode == 0 and not no_tests and all(c["passed"] for c in checks)
+        passed = run.returncode == 0 and not _no_tests(output) and all(c["passed"] for c in checks)
         return {"passed": passed, "exitCode": run.returncode, "output": output, "assertions": checks}
 
 
@@ -255,6 +265,8 @@ def main():
         with args.output.open("x", encoding="utf-8") as output:
             json.dump(record, output, ensure_ascii=False, indent=2)
         print(f"回归记录已写入 {args.output}，请核对测试输出。")
+        if not record["result"]["exitCode"] and _no_tests(record["result"]["output"]):
+            print("未验证。未发现测试或所有用例均已跳过，请检查环境和测试选择。", file=sys.stderr)
         return 0 if record["result"]["passed"] else 1
     except subprocess.CalledProcessError as exc:
         print("Git 检查失败：" + exc.stderr.decode("utf-8", "replace")[-1000:], file=sys.stderr)

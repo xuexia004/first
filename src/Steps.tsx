@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { evidenceWarning } from './prDraft'
-import { downloadName, parseRun } from './verification'
+import { downloadName, importedTestGap, parseRun } from './verification'
 import { Select } from './SelectMenu'
 import { useModelProviders } from './modelProviders'
 import {
@@ -818,6 +818,8 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
   if (!w.check?.patch)
     return <Missing text="先完成修改并生成补丁" action="复现与修改" onClick={() => go(2)} />
   const check = w.check
+  const gap = importedTestGap(w)
+  const outcome = gap ? undefined : w.outcome
   function importRun(input: Blob) {
     run(
       '核对回归记录',
@@ -855,12 +857,12 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
         icon={<FlaskConical />}
         title="回归验证"
         tools={
-          <span className={'result ' + w.outcome}>
-            {w.outcome === 'pass'
+          <span className={'result ' + outcome}>
+            {gap ? '未验证' : outcome === 'pass'
               ? '已通过'
-              : w.outcome === 'fail'
+              : outcome === 'fail'
                 ? '未通过'
-                : w.outcome === 'skip'
+                : outcome === 'skip'
                   ? '已跳过'
                   : '待验证'}
           </span>
@@ -945,6 +947,9 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
               {w.origin === 'docker' ? '容器记录 · 提交及补丁匹配' : w.origin === 'local' ? '本机记录 · 提交、补丁与断言匹配' : '手动记录'}
             </p>
             <PreviousRun work={w} update={update} />
+            {gap && <p role="alert" className="pr-alert">
+              修改后的测试{gap === 'skipped' ? '全部跳过' : '未发现用例'}，退出码为 0 也不能确认修复。请核对环境和测试选择后重新验证。
+            </p>}
             {(w.origin === 'docker' || w.origin === 'local') && (
               <p className="explain">如需更改导入结论，请先填写新的验证记录或跳过原因。</p>
             )}
@@ -976,19 +981,19 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
               {(['pass', 'fail', 'skip'] as const).map((k, i) => (
                 <button
                   key={k}
-                  disabled={busy || !w.after?.trim() || ((w.origin === 'docker' || w.origin === 'local') && w.outcome !== k)}
-                  aria-pressed={w.outcome === k}
+                  disabled={busy || !w.after?.trim() || ((w.origin === 'docker' || w.origin === 'local') && outcome !== k)}
+                  aria-pressed={outcome === k}
                   onClick={() => {
                     if (w.outcome === k) return
                     update({ origin: 'manual', publicVerification: undefined, outcome: k, runVersion: (w.runVersion ?? 0) + 1 })
                   }}
                 >
-                  {k === w.outcome && <Check size={15} />}
+                  {k === outcome && <Check size={15} />}
                   {['通过', '失败', '说明原因后跳过'][i]}
                 </button>
               ))}
             </div>
-            {w.outcome && <>
+            {outcome && <>
               <label className="work-field">
                 公开验证摘要（英文）{w.codex && <span aria-hidden="true"> *</span>}
                 <textarea maxLength={900} value={w.publicVerification ?? ''}

@@ -153,6 +153,37 @@ class CliTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cli.verify(self.repo, self.diff, None, [sys.executable, "-V"], local=True, **extra)
 
+    def test_unittest_skips_do_not_count_as_execution(self):
+        suite = b"""import unittest
+from calc import x
+class TestCalc(unittest.TestCase):
+    @unittest.skip('unsupported here')
+    def test_unused(self):
+        self.fail()
+"""
+        for case, extra, passed, code in [
+            ("single", b"", False, 0),
+            ("multiple", b"    test_another = test_unused\n", False, 0),
+            ("partial", b"    def test_active(self): self.assertEqual(x, 2)\n", True, 0),
+            ("failed", b"    def test_active(self): self.assertEqual(x, 3)\n", False, 1),
+        ]:
+            with self.subTest(case=case):
+                self.commit_files({"tests/test_calc.py": suite + extra})
+                record = cli.verify(self.repo, self.diff, None,
+                                    [sys.executable, "-m", "unittest", "discover", "-s", "tests"],
+                                    local=True, expected="OK")
+                self.assertFalse(record["baseline"]["passed"])
+                result = record["result"]
+                self.assertEqual(result["exitCode"], code)
+                self.assertIn("skipped=", result["output"])
+                self.assertEqual(result["passed"], passed)
+                if not code:
+                    self.assertTrue(result["assertions"][0]["passed"])
+        self.commit_files({"tests/test_calc.py": b""})
+        empty = cli.verify(self.repo, self.diff, None, [sys.executable, "-m", "unittest", "discover", "-s", "tests"],
+                           local=True, expected="Ran 0 tests")
+        self.assertFalse(empty["result"]["passed"])
+
     def test_mismatched_patch_never_starts_a_container(self):
         with patch.object(cli, "_run_container") as run:
             with self.assertRaises(subprocess.CalledProcessError):
@@ -243,6 +274,12 @@ class CliTests(unittest.TestCase):
                 self.assertIn(flag, args)
             self.assertNotIn(folder, str(args))
             self.assertEqual(args[-3:], ["python", "-m", "unittest"])
+            for ran, skipped in [(1, 1), (3, 3), (3, 2)]:
+                log = f"Ran {ran} {'test' if ran == 1 else 'tests'} in 0.01s\r\n\r\nOK (skipped={skipped})\r\n"
+                proc.stdout = io.BytesIO(log.encode())
+                result = cli._run_container(Path(folder), "test-image", ["python", "-m", "unittest"])
+                self.assertEqual(result["output"], log)
+                self.assertEqual(result["passed"], ran != skipped)
 
     def test_docker_failure_never_falls_back_to_the_host(self):
         with tempfile.TemporaryDirectory() as folder, patch("subprocess.Popen", side_effect=FileNotFoundError) as spawn:
