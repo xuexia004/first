@@ -72,17 +72,19 @@ function RepoPicker({ stars, language, choose }: {
 type SearchProps = {
   skills: string[]
   initial: string
+  initialStars?: StarRange
   close: () => void
   onResult: (result: SearchResult, stars: StarRange) => void
 }
 
-export function GitHubSearch({ skills, initial, close, onResult }: SearchProps) {
+export function GitHubSearch({ skills, initial, initialStars, close, onResult }: SearchProps) {
   const [form, setForm] = useState(() => splitQuery(initial))
-  const [stars, setStars] = useState(anyStars)
+  const [stars, setStars] = useState(initialStars ?? anyStars)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const request = useRef<AbortController | null>(null)
-  const query = joinQuery(form)
+  const assembled = joinQuery(form)
+  const query = initialStars && assembled === joinQuery(splitQuery(initial)) ? initial : assembled
   const typedLanguage = /(?:^|\s)language:/i.test(form.text)
   useEffect(() => () => request.current?.abort(), [])
 

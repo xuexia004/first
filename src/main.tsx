@@ -193,7 +193,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   const [expanded, setExpanded] = useState(start?.expanded ?? false)
   const [order, setOrder] = useState<string[]>(start?.order ?? [])
   const restoreY = useRef(start?.y)
-  const [modal, setModal] = useState<'search' | 'repos' | 'scan' | 'filters' | 'tour' | null>(null)
+  const [modal, setModal] = useState<'search' | 'edit-search' | 'repos' | 'scan' | 'filters' | 'tour' | null>(null)
   const [scanTarget, setScanTarget] = useState('')
   const [folded, fold] = useLocal('fold-board', false)
   const [agentOpen, setAgentOpen] = useState(false)
@@ -670,7 +670,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             title={scan?.query ? '未找到匹配的开放 Issue' : '扫描窗口内没有开放的 Issue'}
             text={scan?.query ? '可以减少标签、语言等筛选条件。' : '可以尝试扫描其他公开仓库。'}
             action={scan?.query ? '调整搜索条件' : '扫描仓库'}
-            onClick={() => setModal(scan?.query ? 'search' : 'scan')}
+            onClick={() => setModal(scan?.query ? 'edit-search' : 'scan')}
           />
         )
       const drafts = view === 'drafts'
@@ -947,7 +947,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                 <>
                   <button
                     className="text-btn query-edit"
-                    onClick={() => setModal('search')}
+                    onClick={() => setModal('edit-search')}
                     title={scan.query}
                   >
                     <Search />
@@ -1246,12 +1246,16 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           </footer>
         </Dialog>
       )}
-      {modal === 'search' && (
+      {(modal === 'search' || modal === 'edit-search') && (
         <GitHubSearch
           skills={skills}
           close={close}
-          onResult={showResults}
-          initial={query || scan?.query || ''}
+          onResult={(result, range) => {
+            showResults(result, range)
+            if (modal === 'edit-search') setQuery(query)
+          }}
+          initial={modal === 'edit-search' ? scan?.query ?? '' : query}
+          initialStars={modal === 'edit-search' ? { minStars: filters.minStars, maxStars: filters.maxStars } : undefined}
         />
       )}
       {modal === 'filters' && (

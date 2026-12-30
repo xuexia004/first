@@ -9,11 +9,14 @@ from feed_desktop import ISSUES, ORIGIN, UPDATED, Offline
 
 class Search(Offline):
     def api(self, path, params):
+        if path == '/api/repo-stars':
+            return {'stars': {'fixture/project-1': 1024}}
         if path == '/api/assistant':
             return {'model': 'Offline model'}
         if path == '/api/search':
             # GitHub issue search omits the language. /repository returns it for this task.
-            task = {**ISSUES[0], 'language': '', 'labels': []}
+            task = {**ISSUES[0], 'title': 'Timeout after retry', 'language': '', 'labels': []}
+            self.last_query = params['q']
             return {'query': params['q'], 'issues': [task], 'incomplete': False, 'total': 1, 'scannedAt': UPDATED}
         return super().api(path, params)
 
@@ -35,6 +38,30 @@ def exercise(browser, dist):
         click('搜索 Issue')
 
     page.locator('.entry').first.wait_for()
+    original = 'repo:fixture/project-1 label:bug no:assignee'
+    click('GitHub 搜索')
+    page.locator('#github-query').fill(original)
+    low, high = (page.get_by_label(name, exact=True) for name in ('最低 Star 数', '最高 Star 数'))
+    low.fill('1000')
+    high.fill('8000')
+    click('搜索 Issue')
+    page.locator('.query-edit').wait_for()
+    keyword = page.get_by_placeholder('在列表中搜索')
+    keyword.fill('timeout')
+    for _ in range(2):
+        page.locator('.query-edit').click()
+        expect(page.locator('.query-preview code')).to_have_text(original)
+        expect(low).to_have_value('1000')
+        expect(high).to_have_value('8000')
+        click('搜索 Issue')
+        expect(page.locator('#github-query')).to_have_count(0)
+        assert fixture.last_query == original
+        expect(keyword).to_have_value('timeout')
+    click('GitHub 搜索')
+    expect(page.locator('#github-query')).to_have_value('timeout')
+    expect(low).to_have_value('')
+    expect(high).to_have_value('')
+    page.keyboard.press('Escape')
     search()
     expect(page.locator('h1')).to_have_text('GitHub 搜索结果')
     expect(page.locator('.repo-heading span')).to_have_text('Python')
