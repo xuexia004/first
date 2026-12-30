@@ -51,6 +51,22 @@ class SearchTests(unittest.TestCase):
         self.assertIsNone(first["discussion"])
         self.get.assert_called_once()
 
+    def test_quoted_phrases_are_literals_but_quoted_qualifier_values_still_count(self):
+        self.get.return_value = results(issue())
+        for phrase in ('"repo:invalid"', '"is:closed"', '"is:open"', '"is:issue"', '"language:Python"',
+                       '("is:private")', r'"example \"is:closed\" syntax"'):
+            with self.subTest(phrase=phrase):
+                query = 'repo:cli/cli ' + phrase
+                result = gh.search(query)
+                params = parse_qs(urlsplit(self.get.call_args.args[0]).query)
+                self.assertEqual(params["q"], ["is:issue is:open " + query])
+                self.assertEqual(result["issues"][0]["language"], "")
+        query = 'repo:"cli/cli" language:"Python" "OR"'
+        self.assertEqual(gh.search(query)["issues"][0]["language"], "Python")
+        for query in ('repo:invalid', 'is:closed', 'repo:"invalid"', 'is:"closed"', '"literal" is:closed'):
+            with self.subTest(query=query), self.assertRaises(gh.ScanError):
+                gh.search(query)
+
     def test_search_cache_and_window(self):
         self.get.return_value = results(*(issue(k) for k in range(1, 16)), incomplete=True)
         with patch.object(gh.time, "monotonic", return_value=100):

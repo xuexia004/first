@@ -21,8 +21,16 @@ CONFLICTS = {
 def _query(text):
     if not isinstance(text, str) or not text.strip() or len(text) > 256 or not text.isprintable():
         raise ScanError(400, "请输入 1 至 256 个字符的搜索条件。")
-    # Allow spaces in labels and apostrophes in prose. Send the original quoting to GitHub.
-    lexer = shlex.shlex(text, posix=True)
+    # shlex removes quotes. Shield standalone phrases before tokenization,
+    # preserving quoted qualifier values (language:"C++") and escaped quotes.
+    def literal(match):
+        chunk = match[0]
+        if chunk.startswith('"') and (not match.start() or text[match.start() - 1] in " ("):
+            return '""' if chunk == '""' else '"literal"'
+        return chunk
+
+    inspection = re.sub(r'\\.|"(?:[^"\\]|\\.)*"', literal, text)
+    lexer = shlex.shlex(inspection, posix=True)
     lexer.whitespace_split = True
     lexer.commenters = ""
     lexer.quotes = '"'
