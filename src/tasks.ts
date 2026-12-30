@@ -8,6 +8,8 @@ import { searchIssues, issueQuery, personalQuery, type SearchResult } from './se
 import {
   api,
   changeTracking,
+  staleTracking,
+  validTracking,
   composePR,
   evidenceNotice,
   generatePR,
@@ -502,9 +504,11 @@ export function contributionTools(
         signal,
       )
     if (!tracked) throw Error('无法核实 PR。')
-    if (!i.demo && (number !== tracked.number ||
-        tracked.url.toLowerCase() !== `https://github.com/${i.repo.toLowerCase()}/pull/${number}` ||
-        !Object.hasOwn(states, tracked.state))) throw Error('返回的 PR 与当前仓库或编号不符。')
+    if (!i.demo && !validTracking(tracked, i.repo, number)) throw Error('未能核实返回的 PR 信息，请检查仓库与编号。')
+    if (staleTracking(work.pr?.tracked, tracked)) {
+      delete findings.preview
+      return 'GitHub 返回旧状态，保留上次记录。'
+    }
     const old = work.pr?.tracked?.number
     const replacing = old && old !== tracked.number
     findings.preview = {

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { ArrowUpRight, ClipboardCheck, Copy, GitPullRequest, RefreshCw, RotateCcw } from 'lucide-react'
-import { changeTracking, evidenceNotice, generatePR, prReminder, states, type StageProps, type Tracked, type PRWork } from './workflow'
+import { changeTracking, evidenceNotice, generatePR, prReminder, staleTracking, states, validTracking, type StageProps, type Tracked, type PRWork } from './workflow'
 import { reviewDraft } from './prDraft'
 import { Select } from './SelectMenu'
 import { ForkBranch } from './ForkBranch'
@@ -121,8 +121,7 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
   const accept = useEffectEvent((result: Tracked & { reviews?: Review[] | null }, original?: number) => {
     if (props.stale || tracked?.number !== original) return
     const { reviews, ...data } = result
-    if (tracked && (Date.parse(data.updatedAt) < Date.parse(tracked.updatedAt)
-        || (tracked.state === 'merged' && data.state !== 'merged'))) {
+    if (staleTracking(tracked, data)) {
       setError('GitHub 返回旧状态，保留上次记录。')
       return
     }
@@ -155,6 +154,7 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
 
   useEffect(() => {
     if (request === null || issue.demo) return
+    const requestedNumber = request
     lastAttempt.current = { number: request, at: Date.now() }
     const original = tracked?.number
     const controller = new AbortController()
@@ -167,14 +167,8 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
         })
         const data = await res.json()
         if (controller.signal.aborted) return
-        if (
-          !res.ok ||
-          data.number !== request ||
-          !Object.hasOwn(states, data.state) || !Number.isFinite(Date.parse(data.updatedAt)) ||
-          typeof data.title !== 'string' || !Number.isSafeInteger(data.comments) || data.comments < 0 ||
-          prNumber(data.url, issue.repo) !== request
-        ) {
-          setError(data.error || '未能核实这条 PR，请检查编号。')
+        if (!res.ok || !validTracking(data, issue.repo, requestedNumber)) {
+          setError(data?.error || '未能核实这条 PR，请检查编号。')
           return
         }
         accept(data, original)

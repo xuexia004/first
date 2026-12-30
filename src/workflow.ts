@@ -266,6 +266,18 @@ export type Tracked = {
   comments: number
 }
 
+export function validTracking(data: Tracked, repo: string, number: number) {
+  return Number.isSafeInteger(number) && number > 0 && data?.number === number &&
+    typeof data.url === 'string' && data.url.toLowerCase() === `https://github.com/${repo.toLowerCase()}/pull/${number}` &&
+    Object.hasOwn(states, data.state) && typeof data.updatedAt === 'string' && Number.isFinite(Date.parse(data.updatedAt)) &&
+    typeof data.title === 'string' && Number.isSafeInteger(data.comments) && data.comments >= 0
+}
+
+export function staleTracking(current: Tracked | undefined, next: Tracked) {
+  return current?.number === next.number && (Date.parse(next.updatedAt) < Date.parse(current.updatedAt) ||
+    (current.state === 'merged' && next.state !== 'merged'))
+}
+
 export type PRWork = {
   localReview?: ChineseReview
   title?: string
@@ -292,6 +304,7 @@ export async function composePR(issue: Issue, work: Work, provider: string, sign
 // Store notes against their PR when switching or unlinking. An unbound
 // draft can be written before the first lookup and follows that first PR.
 export function changeTracking(pr: PRWork, next?: Tracked): PRWork {
+  if (next && staleTracking(pr.tracked, next)) return pr
   const old = pr.tracked?.number
   if (old === next?.number) return { ...pr, tracked: next }
   const history = (pr.memoHistory ?? []).filter((item) => item.number !== old && item.number !== next?.number)
