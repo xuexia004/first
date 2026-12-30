@@ -1,5 +1,15 @@
 /** Locate a line in the selected revision. An issue's line numbers can be stale. */
-export function sourceIndex(lines: string[], title: string, body: string): number {
+export function sourceIndex(lines: string[], title: string, body: string, keyword = ''): number {
+  if (keyword.trim()) {
+    const literal = keyword.trim()
+    const exact = lines.findIndex(line => line.includes(literal))
+    return exact >= 0 ? exact : lines.findIndex(line => line.toLowerCase().includes(literal.toLowerCase()))
+  }
+  // Include unquoted command examples. A report can put the correction before the bug.
+  for (const [command] of [...body.matchAll(/\\[A-Za-z]+\{[^{}\r\n]{1,180}\}/g)].slice(0, 16)) {
+    const index = lines.findIndex(line => line.includes(command))
+    if (index >= 0) return index
+  }
   // Prefer text actually present in the file over a generic title such as
   // "README typo". Keep the search bounded for long issue templates.
   const quotes = body.matchAll(/^[ \t]*>[ \t]*([^\r\n]+)|`([^`\r\n]+)`/gm)
@@ -18,5 +28,5 @@ export function sourceIndex(lines: string[], title: string, body: string): numbe
   })
   if (heading >= 0) return heading
   const terms = title.toLowerCase().match(/[a-z_]{4,}/g) ?? []
-  return Math.max(0, lines.findIndex((line) => terms.some((term) => line.toLowerCase().includes(term))))
+  return lines.findIndex((line) => terms.some((term) => line.toLowerCase().includes(term)))
 }

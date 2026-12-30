@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { evidenceWarning } from './prDraft'
+import { downloadName, parseRun } from './verification'
 import { Select } from './SelectMenu'
 import { useModelProviders } from './modelProviders'
 import {
@@ -744,7 +746,7 @@ export function Changes(props: StepProps & { committed: CommitCheck }) {
         )}
         <div className="horizontal">
           {w.check?.patch && (
-            <button className="text-btn" onClick={() => saveFile('contriblens.patch', w.check!.patch)}>
+            <button className="text-btn" onClick={() => saveFile(downloadName(issue, w.ref, 'patch', w.check?.digest), w.check!.patch)}>
               <Download />
               下载补丁
             </button>
@@ -785,50 +787,18 @@ function Diff({ text }: { text: string }) {
 export function Verification({ issue, work: w, update, go }: StepProps) {
   const { busy, run, status } = useJob()
   const file = useRef<HTMLInputElement>(null)
+  const [record, setRecord] = useState('')
   if (!w.check?.patch)
     return <Missing text="先完成修改并生成补丁" action="复现与修改" onClick={() => go(2)} />
   const check = w.check
-  function importRun(input: File) {
+  function importRun(input: Blob) {
     run(
       '核对回归记录',
       async () => {
         if (input.size > 256000) throw Error('记录过大，请导入 CLI 生成的 JSON 文件。')
-        const d = await input
-          .text()
-          .then((raw) => JSON.parse(raw))
-          .catch(() => null)
-        if (!d || typeof d !== 'object') throw Error('无法解析记录，请导入 CLI 生成的 JSON 文件。')
-        if (!crypto.subtle) throw Error('请通过 localhost、127.0.0.1 或 HTTPS 访问，才能校验补丁。')
-        if (d.version !== 1 || d.commit !== w.ref)
-          throw Error('基线提交不一致，请使用选定提交重新验证。')
-        const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(check.patch))
-        const digest = Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('')
-        if (digest !== d.patchSha256) throw Error('补丁与回归记录不一致，请重新运行。')
-        if (
-          typeof d.command !== 'string' ||
-          !d.command.trim() ||
-          !d.baseline ||
-          !d.result ||
-          [d.baseline, d.result].some(
-            (r) =>
-              typeof r.passed !== 'boolean' ||
-              !Number.isSafeInteger(r.exitCode) ||
-              typeof r.output !== 'string' ||
-              (r.passed && r.exitCode !== 0),
-          )
-        )
-          throw Error('回归记录格式不正确。')
-        return {
-          command: d.command as string,
-          origin: 'docker' as const,
-          exits: { before: d.baseline.exitCode as number, after: d.result.exitCode as number },
-          runVersion: (w.runVersion ?? 0) + 1,
-          before: 'Exit ' + d.baseline.exitCode + '\n' + d.baseline.output,
-          after: 'Exit ' + d.result.exitCode + '\n' + d.result.output,
-          outcome: d.result.passed ? ('pass' as const) : ('fail' as const),
-        }
+        return parseRun(await input.text(), w)
       },
-      update,
+      data => { update(data); setRecord('') },
     )
   }
   return (
@@ -837,7 +807,7 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
         icon={<GitCompare />}
         title="补丁审查"
         tools={
-          <button className="text-btn" onClick={() => saveFile('contriblens.patch', check.patch)}>
+          <button className="text-btn" onClick={() => saveFile(downloadName(issue, w.ref, 'patch', w.check?.digest), check.patch)}>
             <Download />
             下载补丁
           </button>
@@ -881,7 +851,7 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
         ) : (
           <>
             <p className="explain">
-              静态检查无法确认功能是否正常。请导入容器结果，或填写实际执行的验证。
+              请导入容器或本机验证记录，也可以手动填写。
               验证命令和原始记录仅保存在本机。公开说明请在 PR 草稿中另写。
             </p>
             <button className="btn" disabled={busy} onClick={() => file.current?.click()}>
@@ -900,7 +870,23 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
                 e.target.value = ''
               }}
             />
+            <details>
+              <summary>粘贴回归记录 JSON</summary>
+              <label className="work-field">
+                回归记录 JSON
+                <textarea maxLength={256000} value={record} disabled={busy} spellCheck={false}
+                  onChange={e => setRecord(e.target.value)} />
+              </label>
+              <button className="btn" disabled={busy || !record.trim()}
+                onClick={() => importRun(new Blob([record]))}>校验并导入</button>
+            </details>
             {status}
+            <details>
+              <summary>如何在本机验证可信代码</summary>
+              <p className="explain">在 ContribLens 目录运行，替换项目路径和测试命令。本机模式直接运行代码，不提供沙箱。仅对已审查的项目使用。</p>
+              <pre className="log">{`python contriblens_cli.py --local --repo ./project --patch "${downloadName(issue, w.ref, 'patch', w.check?.digest)}" --expect-output "OK" --output result.json -- python -m unittest discover -s tests`}</pre>
+              <p className="explain">--expect-output 检查输出末尾 8 KiB。也可用 --expect-file 要求生成非空文件。两次运行使用独立目录，断言失败时即使退出码为 0 也判失败。</p>
+            </details>
             <details>
               <summary>如何使用隔离容器测试</summary>
               <p className="explain">
@@ -908,20 +894,20 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
                 目录运行下方示例，按项目替换仓库路径、镜像和命令。镜像需预装测试依赖。
               </p>
               <pre className="log">
-                python3 contriblens_cli.py --repo ./project --image python:3.12-alpine --patch
-                contriblens.patch --output result.json -- python -m unittest discover
+                python3 contriblens_cli.py --repo ./project --image python:3.12-alpine --patch{' '}
+                {downloadName(issue, w.ref, 'patch', w.check?.digest)} --output result.json -- python -m unittest discover
               </pre>
               <p className="explain">
-                测试完成后导入 result.json。准备 PR 前，在自己的分支执行 git apply --check
-                contriblens.patch，再执行 git apply contriblens.patch，检查、提交并推送。
+                测试完成后导入 result.json。准备 PR 前，在自己的分支执行 git apply --check{' '}
+                {downloadName(issue, w.ref, 'patch', w.check?.digest)}，再执行 git apply {downloadName(issue, w.ref, 'patch', w.check?.digest)}，检查、提交并推送。
               </p>
             </details>
             <p className="run-origin">
-              {w.origin === 'docker' ? '容器记录 · 提交及补丁匹配' : '手动记录'}
+              {w.origin === 'docker' ? '容器记录 · 提交及补丁匹配' : w.origin === 'local' ? '本机记录 · 提交、补丁与断言匹配' : '手动记录'}
             </p>
             <PreviousRun work={w} update={update} />
-            {w.origin === 'docker' && (
-              <p className="explain">如需更改容器结论，请先填写新的验证记录或跳过原因。</p>
+            {(w.origin === 'docker' || w.origin === 'local') && (
+              <p className="explain">如需更改导入结论，请先填写新的验证记录或跳过原因。</p>
             )}
             <label className="work-field">
               验证命令
@@ -951,11 +937,11 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
               {(['pass', 'fail', 'skip'] as const).map((k, i) => (
                 <button
                   key={k}
-                  disabled={busy || !w.after?.trim() || (w.origin === 'docker' && w.outcome !== k)}
+                  disabled={busy || !w.after?.trim() || ((w.origin === 'docker' || w.origin === 'local') && w.outcome !== k)}
                   aria-pressed={w.outcome === k}
                   onClick={() => {
                     if (w.outcome === k) return
-                    update({ origin: 'manual', outcome: k, runVersion: (w.runVersion ?? 0) + 1 })
+                    update({ origin: 'manual', publicVerification: undefined, outcome: k, runVersion: (w.runVersion ?? 0) + 1 })
                   }}
                 >
                   {k === w.outcome && <Check size={15} />}
@@ -963,6 +949,21 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
                 </button>
               ))}
             </div>
+            {w.outcome && <>
+              <label className="work-field">
+                公开验证摘要（英文）
+                <textarea maxLength={900} value={w.publicVerification ?? ''}
+                  placeholder="Describe what failed before the change and what passed afterwards."
+                  onChange={e => update({ publicVerification: e.target.value })} />
+              </label>
+              {evidenceWarning(w.publicVerification) && <p role="alert" className="error">{evidenceWarning(w.publicVerification)}</p>}
+              <p className="explain">此摘要会进入 PR，并在生成双语稿时发给模型。请勿填写凭据、私人路径或原始日志。</p>
+              <label className="check">
+                <input type="checkbox" checked={!!w.fixesIssue}
+                  onChange={e => update({ fixesIssue: e.target.checked })} />
+                合并后关闭此 Issue（Fixes #{issue.number}）
+              </label>
+            </>}
           </>
         )}
       </Panel>

@@ -1,3 +1,4 @@
+import { downloadName } from './verification'
 import { useState } from 'react'
 import {
   ArrowLeft,
@@ -75,7 +76,7 @@ export function Workspace(props: WorkspaceProps) {
           title={notice || undefined}
           onClick={() =>
             saveFile(
-              'issue-' + issue.number + '.md',
+              downloadName(issue, work.ref, 'md', work.check?.digest),
               contributionReport(issue, work, note?.verified ?? [], note?.draft),
             )
           }

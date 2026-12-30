@@ -28,7 +28,7 @@ export function PRChinese({ issue, work, title, body, blocked, save }: Props) {
   const review = currentReview(prior, title, body)
   // Only generate public text for an untouched template. Handwritten drafts are translation-only.
   const compose = work.pr?.title === undefined && work.pr?.body === undefined && !!work.summary?.trim()
-  const source = JSON.stringify([title, body, compose, issue.title, work.summary, work.runVersion, blocked])
+  const source = JSON.stringify([title, body, compose, issue.title, work.summary, work.publicVerification, work.fixesIssue, work.runVersion, blocked])
   const finish = useEffectEvent((key: string, patch?: Partial<PRWork>, reason = '') => {
     setBusy(false)
     if (key !== source || blocked) return

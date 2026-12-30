@@ -38,6 +38,9 @@ def snapshot(items, ref=REF):
         z.comment = ref.encode()
         for path, text in items.items():
             info = ZipInfo(f"Project-{ref}/{path}")
+            # Windows normalizes backslashes at construction. Preserve the original
+            # archive bytes so the reader actually encounters the invalid member.
+            info.filename = info.orig_filename
             if text is None:
                 info.external_attr = (stat.S_IFLNK | 0o777) << 16
             z.writestr(info, text or "../../secret.py")

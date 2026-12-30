@@ -93,7 +93,7 @@ async def payload(request, path):
     allowed = {
         "/api/graph": {"repo", "ref", "action", "terms", "id"},
         "/api/agent": {"messages", "context", "tools", "provider"},
-        "/api/pr-draft": {"mode", "title", "summary", "path", "body", "provider"},
+        "/api/pr-draft": {"mode", "title", "summary", "path", "body", "provider", "verification"},
         "/api/assistant": {"title", "description", "path", "original", "provider"},
         "/api/lab": ({"action", "title", "number"} if data.get("action") == "example"
                      else {"action", "path", "original", "edited", "example"}),
@@ -195,11 +195,14 @@ def create_app(local_dir=None):
     @app.get("/api/file")
     @app.get("/api/tree")
     @app.get("/api/pr")
+    @app.get("/api/branch-pr")
     def investigate(request: Request):
         kind = request.scope["route"].path.removeprefix("/api/")
         params = request.query_params
         keys = {"scan": {"repo"}, "search": {"q"}}.get(kind,
             {"repo", "ref", "path"} if kind in ("file", "tree") else {"repo", "number"})
+        if kind == "branch-pr":
+            keys = {"repo", "fork", "branch", "base"}
         if kind == "context" and params.get("ref"):
             keys.add("ref")
         if set(params) != keys or len(params.multi_items()) != len(keys):

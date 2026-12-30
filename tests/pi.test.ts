@@ -46,6 +46,26 @@ test('local planner receives results and can only choose unused tools', async ()
   for (const action of [tool.name, 'publish'])
     await assert.rejects(runPi({ ...options, decide: async () => ({ tool: action, text: '' }) }), /范围/)
 })
+test('a source-only request returns the evidence without a second planning turn', async () => {
+  let calls = 0
+  const evidence = await runPi({ ...options, text: '定位关键词', tools: [{ ...tool, name: 'find_source' }],
+    decide: async () => { calls++; return { tool: 'find_source', text: '' } } })
+  assert.equal(calls, 1)
+  assert.equal(evidence, '没有指派')
+})
+test('malformed final JSON retries only the explanation, never the completed tool', async () => {
+  let calls = 0, executed = 0
+  const answer = await runPi({ ...options, tools: [{ ...tool, run: async () => { executed++; return '记录' } }],
+    decide: async (_, offered) => {
+      if (++calls === 1) return { tool: tool.name, text: '' }
+      if (calls === 2) throw Error('模型没有返回完整的 JSON 答复')
+      assert.deepEqual(offered, [])
+      return { tool: '', text: '结果' }
+    } })
+  assert.equal(answer, '结果')
+  assert.equal(executed, 1)
+})
+
 test('a failed model summary preserves prior evidence but never continues planning', async () => {
   let calls = 0, incomplete = false
   const answer = await runPi({

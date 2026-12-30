@@ -150,7 +150,7 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
   const [applyError, setApplyError] = useState(false)
   const [busy, setBusy] = useState('')
   const [trace, setTrace] = useState<Trace[]>([])
-  const { options, error: modelError } = useModelProviders(!showcase)
+  const { options, error: modelError, loading: loadingModels } = useModelProviders(!showcase)
   const [preferred, setProvider] = useLocal<string>('pi-provider', '')
   const provider = preferred || options[0]?.[0] || 'guided'
   // A configured default handles chat. Only an explicit choice made while
@@ -610,7 +610,7 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
                 options={[...options, ['guided', '快捷任务']]}
               />
             ) : (
-              !showcase && <small>{modelError || '尚未配置模型 API'}</small>
+              !showcase && <small>{loadingModels ? '正在读取模型配置…' : modelError || '尚未配置模型 API'}</small>
             )}
             {!showcase && (
               <button type="button" title="搜索 GitHub" aria-label="打开搜索条件" onClick={onSearch}>

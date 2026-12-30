@@ -42,17 +42,32 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def rate_message(headers):
+    headers = headers or {}
+    retry = headers.get("Retry-After", "")
+    reset = headers.get("X-RateLimit-Reset", "")
+    if re.fullmatch(r"[0-9]{1,6}", retry):
+        seconds = int(retry)
+    elif re.fullmatch(r"[0-9]{1,12}", reset):
+        seconds = int(reset) - int(time.time())
+    else:
+        seconds = 0
+    return (f"GitHub 请求频率超限，预计 {seconds} 秒后恢复。"
+            if 0 < seconds <= 86400 else "GitHub 请求频率超限，请稍后重试。")
+
+
 class GitHub:
     def __init__(self):
         self.deadline = time.monotonic() + 25
         self.limited = threading.Event()
+        self.limit_notice = rate_message({})
 
     def get(self, path):
         remaining = self.deadline - time.monotonic()
         if remaining <= 0:
             raise ScanError(504, "GitHub 请求超时，请稍后重试。")
         if self.limited.is_set():
-            raise ScanError(429, "GitHub 请求频率超限，请稍后重试。")
+            raise ScanError(429, self.limit_notice)
         request = Request(
             "https://api.github.com" + path,
             headers={
@@ -66,6 +81,7 @@ class GitHub:
                 data = json.loads(response.read(8 * 1024 * 1024))
                 has_next = 'rel="next"' in response.headers.get("Link", "")
                 if response.headers.get("X-RateLimit-Remaining") == "0":
+                    self.limit_notice = rate_message(response.headers)
                     self.limited.set()
                 return data, has_next
         except HTTPError as exc:
@@ -77,8 +93,9 @@ class GitHub:
             if exc.code == 422:
                 raise ScanError(422, "GitHub 无法处理这些参数，请检查搜索语法、仓库名及筛选条件。") from exc
             if exc.code in (403, 429):
+                self.limit_notice = rate_message(exc.headers)
                 self.limited.set()
-                raise ScanError(429, "GitHub 暂时限制访问，请稍后重试或检查网络权限。") from exc
+                raise ScanError(429, self.limit_notice) from exc
             if 300 <= exc.code < 400:
                 raise ScanError(422, "仓库地址已变更，请使用最新的仓库名。") from exc
             raise ScanError(502, f"GitHub 请求失败（HTTP {exc.code}），请稍后重试。") from exc
@@ -190,7 +207,7 @@ def scan(repo):
     return {"issues": issues, "scannedAt": datetime.now(timezone.utc).isoformat()}
 
 
-def investigate(kind, repo, *, number=None, ref="", path=""):
+def investigate(kind, repo, *, number=None, ref="", path="", fork="", branch="", base=""):
     """Shared, read-only API for the browser and MCP clients."""
     if not valid_repo(repo):
         raise ScanError(400, "请按 owner/repo 格式输入 GitHub 仓库名。")
@@ -200,6 +217,11 @@ def investigate(kind, repo, *, number=None, ref="", path=""):
             raise ScanError(400, "请提供完整的 40 位提交 SHA。")
         if not root and not investigation.valid_path(path):
             raise ScanError(400, "请提供有效的仓库相对文件路径。")
+    elif kind == "branch-pr":
+        if (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,38}", fork)
+                or any(not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,199}", value)
+                       or ".." in value or "//" in value or value.endswith("/") for value in (branch, base))):
+            raise ScanError(400, "请核对 Fork 名称和分支名。")
     elif kind in ("context", "pr"):
         if ref and (kind != "context" or not isinstance(ref, str) or not investigation.SHA.fullmatch(ref)):
             raise ScanError(400, "请提供完整的 40 位提交 SHA。")
@@ -223,6 +245,8 @@ def investigate(kind, repo, *, number=None, ref="", path=""):
             return investigation.directory(client, repo, meta, ref, path)
         if kind == "file":
             return investigation.source_file(client, repo, ref, path)
+        if kind == "branch-pr":
+            return investigation.branch_pr(client, repo, fork, branch, base)
         return investigation.pull_request(client, repo, number)
     except (KeyError, IndexError, ValueError, TypeError, AttributeError) as exc:
         raise ScanError(502, "GitHub 返回的数据不完整，请稍后重试。") from exc
@@ -382,13 +406,15 @@ class Handler(BaseHTTPRequestHandler):
                 slot.release()
             self.send_json(status, result)
             return
-        if request.path in ("/api/context", "/api/file", "/api/tree", "/api/pr"):
+        if request.path in ("/api/context", "/api/file", "/api/tree", "/api/pr", "/api/branch-pr"):
             if self.command != "GET":
                 self.send_json(405, {"error": "仅支持 GET 请求。"})
                 return
             kind = request.path.removeprefix("/api/")
             params = parse_qs(request.query, keep_blank_values=True)
             keys = {"repo", "ref", "path"} if kind in ("file", "tree") else {"repo", "number"}
+            if kind == "branch-pr":
+                keys = {"repo", "fork", "branch", "base"}
             if kind == "context" and params.get("ref"):
                 keys.add("ref")
             if params.keys() != keys or any(len(values) != 1 for values in params.values()):

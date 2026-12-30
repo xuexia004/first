@@ -1,3 +1,4 @@
+import { sourceRequest } from './sourceRequest'
 import { sourceIndex } from './sourceIndex'
 import type { Issue } from './types'
 import type { Note } from './model'
@@ -16,6 +17,8 @@ import {
   states,
   checkFile,
   modifiedFiles,
+  workFiles,
+  switchFile,
   type Context,
   type Example,
   type Source,
@@ -68,6 +71,7 @@ function reasons(i: Issue, skills: string[], profile?: MatchProfile) {
 
 const demoPlan = ['inspect_issue', 'find_source', 'suggest_patch', 'check_patch']
 export function guidedPlan(text: string) {
+  if (/\bfind_source\b/.test(text) && !/suggest_patch|prepare_pr/.test(text)) return ['find_source']
   if (/演练|走完|全流程|一键|跑通/.test(text)) return demoPlan
   if (
     /搜索|帮我找|查找.*issue|搜一下|^搜|找.*(任务|issue)|推荐.+(?:新手|入门|未指派|文档|修复|测试|github|python|typescript|rust|javascript|java|golang)|根据偏好推荐|按偏好|language:|label:|repo:|^find |^search /i.test(
@@ -257,7 +261,12 @@ export function contributionTools(
   async function investigate(signal: AbortSignal) {
     const i = await readIssue(signal)
     let extra = ''
-    if (!i.demo && work.path && work.original !== undefined) candidate = { ...work }
+    const request = sourceRequest(text, i.repo)
+    const selected = workFiles(work)
+    const saved = selected.find(f => f.path === request.path)
+    if (!i.demo && work.path && work.original !== undefined && (!request.path || request.path === work.path))
+      candidate = { ...work }
+    else if (!i.demo && saved) candidate = { ...work, ...switchFile(work, saved) }
     else if (i.demo) {
       const sample = await api<Example>(
         'lab',
@@ -273,12 +282,16 @@ export function contributionTools(
             : 'Add reproduction steps and the expected result to the example documentation.',
       }
     } else {
-      const ctx = await api<Context>(
-        'context?' + new URLSearchParams({ repo: i.repo, number: String(i.number) }),
-        undefined,
-        signal,
-      )
-      const path = ctx.paths.find((p) => p !== ctx.guide)
+      // An explicit additional path only needs a blob from the already pinned revision.
+      const ctx = request.path && work.ref && work.branch
+        ? { branch: work.branch, ref: work.ref, paths: [request.path], guide: null }
+        : await api<Context>(
+            'context?' + new URLSearchParams({ repo: i.repo, number: String(i.number), ...(work.ref ? { ref: work.ref } : {}) }),
+            undefined,
+            signal,
+          )
+      if (work.ref && ctx.ref !== work.ref) throw Error('调查版本与现有文件不一致。')
+      const path = request.path || ctx.paths.find((p) => p !== ctx.guide)
       if (!path) throw Error('未找到可读取的候选文本文件。')
       const get = (p: string) =>
         api<Source>(
@@ -288,7 +301,7 @@ export function contributionTools(
         )
       const file = await get(path)
       candidate = { branch: ctx.branch, ref: ctx.ref, url: file.url, path, original: file.content }
-      extra = ctx.paths.length > 1 ? '\n其他候选\n' + ctx.paths.slice(1, 3).join('\n') : ''
+      extra = ctx.paths.length > 1 ? '\n其他候选\n' + ctx.paths.filter(p => p !== path).slice(0, 2).join('\n') : ''
       if (ctx.guide) {
         try {
           const guide = await get(ctx.guide)
@@ -303,12 +316,25 @@ export function contributionTools(
       }
     }
     const path = candidate.path!
+    const revision = candidate.ref
     const lines = candidate.original!.split('\n')
-    const index = sourceIndex(lines, i.title, i.body)
-    candidate.sourceLine = index + 1
-    const snippet = 'L' + (index + 1) + ' · ' + lines[index].trim().slice(0, 180)
-    if (candidate.url) findings.source = { url: candidate.url, line: index + 1 }
-    if (!work.path)
+    const index = sourceIndex(lines, i.title, i.body, request.keyword)
+    candidate.sourceLine = index < 0 ? undefined : index + 1
+    const snippet = index < 0 ? '未找到匹配行，请指定关键词或其他文件。'
+      : 'L' + (index + 1) + ' · ' + lines[index].trim().slice(0, 180)
+    if (candidate.url && index >= 0) findings.source = { url: candidate.url, line: index + 1 }
+    if (work.path && path !== work.path) {
+      if (!saved && selected.length >= 8) throw Error('每个补丁最多包含 8 个文件。')
+      const file = { path, original: candidate.original!, url: candidate.url, sourceLine: candidate.sourceLine,
+        edited: saved?.edited }
+      findings.preview = {
+        label: saved ? '切换至此文件' : '加入修改列表',
+        text: path + '\n' + snippet,
+        change: { work: { ...switchFile(work, file), step: 1 } },
+      }
+      // Subsequent patch tools still target the confirmed file until the user switches.
+      candidate = undefined
+    } else if (!work.path)
       findings.preview = {
         label: i.demo ? '载入演示文件' : '选用此文件',
         text: path + '\n' + snippet,
@@ -316,10 +342,10 @@ export function contributionTools(
       }
     findings.next = 1
     return (
-      (i.demo ? '演练文件' : work.path ? '已选文件' : '候选文件') +
+      (i.demo ? '演练文件' : work.path === path ? '已选文件' : '候选文件') +
       ' · ' +
       path +
-      (candidate.ref ? ' @ ' + candidate.ref.slice(0, 9) : '') +
+      (revision ? ' @ ' + revision.slice(0, 9) : '') +
       '\n' +
       snippet +
       extra
@@ -376,7 +402,7 @@ export function contributionTools(
       const changed = next !== work.edited || work.check?.patch !== check.patch
       const result: Work = { ...base, edited: next, summary, step: 3, check }
       if (changed) Object.assign(result, {
-        origin: undefined, outcome: undefined, after: undefined, exits: undefined, previousRun: undefined,
+        origin: undefined, outcome: undefined, publicVerification: undefined, after: undefined, exits: undefined, previousRun: undefined,
       })
       if (check.baseline && check.result)
         Object.assign(result, {
@@ -420,8 +446,12 @@ export function contributionTools(
     }
     const done = progress(work, note?.verified ?? [], i)
     const todo = stages.slice(0, 4).filter((_, k) => !done[k])
-    const draft = provider && work.summary?.trim() ? await composePR(i, work, provider, signal) : undefined
-    const pr = draft ?? generatePR(i, work)
+    const link = text.match(/\b(Fixes|Closes|Related to)\s+#(\d+)\b/i)
+    const fixesIssue = link && Number(link[2]) === i.number && !/不要|不用|禁止|do not|don't/i.test(text.slice(0, link.index).slice(-12))
+      ? !/^related/i.test(link[1]) : work.fixesIssue
+    const draftWork = { ...work, fixesIssue }
+    const draft = provider && work.summary?.trim() ? await composePR(i, draftWork, provider, signal) : undefined
+    const pr = draft ?? generatePR(i, draftWork)
     const review = draft?.localReview
     findings.preview = {
       label:
@@ -433,6 +463,7 @@ export function contributionTools(
       change: {
         work: {
           step: 4,
+          fixesIssue,
           pr: {
             ...work.pr,
             title: undefined,

@@ -105,6 +105,12 @@ class ScanTests(unittest.TestCase):
             result = server.scan("demo/tool")
         self.assertEqual([i["number"] for i in result["issues"]], list(range(25, 10, -1)))
 
+    def test_rate_limit_explains_when_to_retry(self):
+        with patch("server.time.time", return_value=200):
+            self.assertIn("30 秒", server.rate_message({"X-RateLimit-Reset": "230"}))
+            self.assertIn("9 秒", server.rate_message({"X-RateLimit-Reset": "230", "Retry-After": "9"}))
+            self.assertNotIn("秒", server.rate_message({"X-RateLimit-Reset": "120"}))
+
     def test_rate_limit_stops_follow_up_requests(self):
         client = server.GitHub()
         with patch("server.build_opener") as opener:

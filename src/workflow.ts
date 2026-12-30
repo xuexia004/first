@@ -1,8 +1,9 @@
+import { patchHash } from './verification'
 import type { Issue } from './types'
 import type { Note } from './model'
 import type { Thread } from './discovery'
 import { draftText, prStatus } from './recommend'
-import { generatePR, reviewDraft, bilingualDraft, type BilingualCopy, type ChineseReview, type DraftBasis } from './prDraft'
+import { evidenceWarning, generatePR, reviewDraft, bilingualDraft, type BilingualCopy, type ChineseReview, type DraftBasis } from './prDraft'
 export { generatePR } from './prDraft'
 
 export type Stage = 0 | 1 | 2 | 3 | 4
@@ -21,6 +22,7 @@ export type WorkFile = {
 export type Check = {
   paths?: string[]
   patch: string
+  digest?: string
   added: number
   removed: number
   checks: { name: string; passed: boolean; detail: string }[]
@@ -50,7 +52,9 @@ export type Work = {
   after?: string
   check?: Check
   outcome?: 'pass' | 'fail' | 'skip'
-  origin?: 'example' | 'manual' | 'docker'
+  origin?: 'example' | 'manual' | 'docker' | 'local'
+  publicVerification?: string
+  fixesIssue?: boolean
   exits?: { before: number; after: number }
   runVersion?: number
   previousRun?: RunNotes
@@ -132,13 +136,14 @@ export function progress(work: Work, verified: number[], issue: Issue) {
   const step4 =
     step3 &&
     passed &&
-    !!work.after?.trim() &&
+    !!work.after?.trim() && !evidenceWarning(work.publicVerification) &&
     ((work.outcome === 'pass' && !!work.command?.trim()) || work.outcome === 'skip')
   return [step1, step2, step3, step4, !!work.pr?.tracked]
 }
 
 export const resetRun: Partial<Work> = {
   check: undefined,
+  publicVerification: undefined,
   after: undefined,
   outcome: undefined,
   origin: undefined,
@@ -158,7 +163,7 @@ export function editRun(work: Work, change: RunNotes): Partial<Work> {
       runVersion: (work.runVersion ?? 0) + 1,
     }),
     ...(baseline && { after: undefined }),
-    origin: 'manual', outcome: undefined, exits: undefined,
+    origin: 'manual', outcome: undefined, exits: undefined, publicVerification: undefined,
     ...change,
   }
 }
@@ -233,6 +238,7 @@ export async function checkFile(issue: Issue, w: Work, edited: string, signal?: 
     result.checks.push(...check.checks.map((item) => files.length > 1
       ? { ...item, name: file.path + ' · ' + item.name } : item))
   }
+  if (crypto.subtle) result.digest = await patchHash(result.patch)
   return result
 }
 
@@ -261,8 +267,11 @@ export type PRWork = {
 }
 
 export async function composePR(issue: Issue, work: Work, provider: string, signal: AbortSignal) {
+  const warning = evidenceWarning(work.publicVerification)
+  if (warning) throw Error(warning)
   const copy = await api<BilingualCopy>('pr-draft', {
-    mode: 'compose', provider, title: issue.title, summary: work.summary, path: work.path,
+    mode: 'compose', provider, title: issue.title, summary: work.summary, path: work.check?.paths?.join(', ') || work.path,
+    ...(work.publicVerification?.trim() && { verification: work.publicVerification.trim() }),
   }, AbortSignal.any([signal, AbortSignal.timeout(88000)]))
   return bilingualDraft(issue, work, copy)
 }
@@ -290,7 +299,7 @@ function codeBlock(content?: string, language = '') {
 export function contributionReport(i: Issue, w: Work, verified: number[], draft?: string) {
   const done = progress(w, verified, i)
   const notice = evidenceNotice(i, w)
-  const run = w.origin === 'example' ? '内置示例' : w.origin === 'docker' ? '导入的容器记录' : '手动记录'
+  const run = w.origin === 'example' ? '内置示例' : w.origin === 'docker' ? '导入的容器记录' : w.origin === 'local' ? '导入的本机记录' : '手动记录'
   const result = w.outcome ? { pass: '通过', fail: '未通过', skip: '已跳过' }[w.outcome] : '未验证'
   const pr = generatePR(i, w)
   const review = reviewDraft(w, pr)

@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 import subprocess
 import tempfile
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -135,6 +136,22 @@ class CliTests(unittest.TestCase):
         self.assertTrue(record["result"]["passed"])
         self.assertEqual(record["patchSha256"], hashlib.sha256(self.diff).hexdigest())
         self.assertEqual(self.source.read_text(), "uncommitted work")
+
+    def test_local_zero_exit_requires_assertions_and_fresh_outputs(self):
+        script = ("from calc import x; from pathlib import Path; "
+                  "assert not Path('result').exists(); print(x); "
+                  "x == 2 and Path('result').write_text('ok')")
+        record = cli.verify(self.repo, self.diff, None, [sys.executable, "-c", script],
+                            local=True, expected="2", artifact="result")
+        self.assertEqual(record["version"], 2)
+        self.assertEqual(record["baseline"]["exitCode"], 0)
+        self.assertFalse(record["baseline"]["passed"])
+        self.assertTrue(record["result"]["passed"])
+        self.assertFalse((self.repo / "result").exists())
+        self.assertEqual(self.source.read_text(), "uncommitted work")
+        for extra in ({}, {"artifact": "../outside"}, {"artifact": "calc.py"}):
+            with self.assertRaises(ValueError):
+                cli.verify(self.repo, self.diff, None, [sys.executable, "-V"], local=True, **extra)
 
     def test_mismatched_patch_never_starts_a_container(self):
         with patch.object(cli, "_run_container") as run:

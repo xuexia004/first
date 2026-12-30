@@ -40,6 +40,27 @@ class InvestigationTests(unittest.TestCase):
         finally:
             client.close()
 
+    def test_branch_lookup_requires_a_matching_fork_tip_and_base(self):
+        url = "/api/branch-pr?repo=demo/tool&fork=ada&branch=fix/one&base=main"
+        fork = {"full_name": "ada/tool", "private": False, "parent": {"full_name": REPO}}
+        pr = {"head": {"repo": fork, "ref": "fix/one", "sha": SHA}, "number": 23,
+              "base": {"repo": {"full_name": REPO}, "ref": "main"}, "state": "open"}
+        tip = {"name": "fix/one", "commit": {"sha": SHA}}
+        with patch.object(server.GitHub, "get") as get:
+            self.assertEqual(self.request(url.replace("fix/one", "../wrong"))[0], 400)
+            get.assert_not_called()
+            for rows, status in [([pr], 200), ([], 200), ([pr, pr], 409),
+                                 ([pr | {"head": pr["head"] | {"sha": TREE_SHA}}], 409)]:
+                get.side_effect = [({"full_name": REPO, "private": False}, False), (fork, False),
+                                   (tip, False), (rows, False)]
+                code, data = self.request(url)
+                self.assertEqual(code, status)
+                if status == 200:
+                    self.assertEqual(data, {"sha": SHA, "number": 23 if rows else None})
+            get.side_effect = [({"full_name": REPO, "private": False}, False),
+                               (fork | {"parent": None}, False)]
+            self.assertEqual(self.request(url)[0], 409)
+
     def test_context_honors_the_selected_revision(self):
         url = "/api/context?repo=demo/tool&number=42&ref="
         with patch.object(server.GitHub, "get") as get:

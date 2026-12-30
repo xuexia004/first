@@ -57,7 +57,7 @@ export async function runPi(options: {
       if (last.isError) throw Error(content || '工具未能完成操作。')
       results.push(content)
       messages.push(
-        { role: 'assistant', content: '已调用 ' + last.toolName },
+        { role: 'assistant', content: '已执行 ' + last.toolName + '，本轮无需重复调用。' },
         { role: 'user', content: '工具返回的数据\n' + content.slice(0, 4000) },
       )
     }
@@ -67,6 +67,8 @@ export async function runPi(options: {
     let decision: Decision
     // A generated patch must pass through the local diff checker before preview.
     if (last?.role === 'toolResult' && (last.toolName === 'prepare_pr' ||
+        (last.toolName === 'find_source' && !options.graphRun && (plan.length <= 1 && !decide ||
+          !!decide && !/suggest_patch|check_patch|prepare_pr|再修改|生成补丁|全流程|然后.*(?:修复|修改|检查)/.test(text))) ||
         (last.toolName === 'check_patch' && steps.has('suggest_patch')))) {
       // The proposal is still a preview. More planning would read the old
       // workspace and could replace a checked diff or lose it on API failure.
@@ -80,7 +82,17 @@ export async function runPi(options: {
       decision = { tool: 'check_patch', text: '' }
     } else if (decide && steps.size < turns) {
       try {
-        decision = await decide(messages, candidates, opts?.signal ?? signal)
+        const guard = opts?.signal ?? signal
+        try {
+          decision = await decide(messages, candidates, guard)
+        } catch (e) {
+          // Retry a malformed model response once. Never replay tools or an aborted request.
+          if (options.graphRun || !(e instanceof Error) || !e.message.includes('完整的 JSON')) throw e
+          guard.throwIfAborted()
+          const retry: Message = { role: 'user', content: '只返回完整 JSON。已有工具结果时请直接总结，不再调用工具。' }
+          decision = await decide([...messages.slice(-15), retry], results.length ? [] : candidates, guard)
+          if (results.length && decision.tool) throw e
+        }
       } catch (error) {
         signal.throwIfAborted()
         if (options.graphRun || !results.length || opts?.signal?.aborted) throw error

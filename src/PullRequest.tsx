@@ -3,6 +3,7 @@ import { ArrowUpRight, ClipboardCheck, Copy, GitPullRequest, RefreshCw, RotateCc
 import { changeTracking, evidenceNotice, generatePR, prReminder, states, type StageProps, type Tracked, type PRWork } from './workflow'
 import { reviewDraft } from './prDraft'
 import { Select } from './SelectMenu'
+import { ForkBranch } from './ForkBranch'
 import { ForkCleanup } from './ForkCleanup'
 import { PRChinese } from './PRChinese'
 import { issueId } from './model'
@@ -69,10 +70,13 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
   const needsEnglish = generated.needsEnglish && body === generated.body
   const reviewBlocked = props.stale || !!notice || conflict || inconsistent || needsEnglish
   const reminder = !notice && prReminder(issue)
-  const fork = pr.fork?.trim() ?? ''
+  const owner = pr.fork ?? props.cleanupSession?.user.login ?? ''
+  const fork = owner.trim()
   const head = pr.head ?? `contrib/issue-${issue.number}`
   const base = work.branch ?? ''
   const { tracked } = pr
+  const destination = JSON.stringify([issue.repo, fork, head, base, work.ref, work.runVersion])
+  const [existing, setExisting] = useState('')
   const [approved, setApproved] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [input, setInput] = useState('')
@@ -328,7 +332,7 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
       </section>
 
       <div className="pr-side">
-        <section className="card">
+        {(!tracked || issue.demo) && <section className="card">
           <div className="pr-heading">
             <ClipboardCheck />
             <h2>提交前审核</h2>
@@ -343,7 +347,7 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
               <>
                 {reminder && <p className="pr-alert">{reminder}</p>}
                 <p>
-                  请先将补丁应用到自己的 Fork，提交并推送分支。目标为{' '}
+                  <a href={`https://github.com/${issue.repo}/fork`} target="_blank" rel="noreferrer">创建个人 Fork ↗</a>，推送后核对来源分支。目标为{' '}
                   <strong>
                     {issue.repo} · {base || '待确认分支'}
                   </strong>
@@ -355,7 +359,7 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
                     <input
                       placeholder="GitHub 用户名"
                       autoComplete="off"
-                      value={pr.fork ?? ''}
+                      value={owner}
                       onChange={(e) => save({ fork: e.target.value })}
                     />
                   </label>
@@ -371,12 +375,16 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
                 {((fork && !validFork) || !validBranch(head)) && (
                   <p className="pr-alert">请检查 Fork 用户名和分支名。</p>
                 )}
+                {validFork && validBranch(head) && base && <ForkBranch
+                  key={destination} onMatch={found => { setExisting(found ? destination : ''); setApproved(false) }}
+                  issue={issue} work={work} fork={fork} head={head} ready={ready && !reviewBlocked}
+                  associate={number => { if (!request && !props.stale) setRequest(number) }} toast={toast} />}
                 {compare && !compare.searchParams.has('body') && (
                   <p className="pr-alert">正文较长，链接仅预填标题。请复制正文，打开 GitHub 后粘贴。</p>
                 )}
               </>
             )}
-            {!issue.demo && (
+            {!issue.demo && !work.publicVerification?.trim() && (
               <p className="pr-hint">
                 {work.outcome === 'skip'
                   ? '请在正文中补充可公开的跳过原因。'
@@ -387,7 +395,7 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
             <label className="check">
               <input
                 type="checkbox"
-                disabled={!contentReady}
+                disabled={!contentReady || existing === destination}
                 checked={approved && contentReady}
                 onChange={(e) => setApproved(e.target.checked)}
               />
@@ -426,7 +434,7 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
               </button>
             ) : (
               <>
-                {contentReady && approved && compare ? (
+                {existing === destination ? <p className="pr-alert">此分支已有相同提交的 PR，请直接关联。</p> : contentReady && approved && compare ? (
                   <a className="btn primary wide" href={compare.href} target="_blank" rel="noreferrer">
                     前往 GitHub 预填 PR <ArrowUpRight />
                   </a>
@@ -441,7 +449,7 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
               </>
             )}
           </div>
-        </section>
+        </section>}
 
         <section className="card pr-track">
           <div className="pr-heading">

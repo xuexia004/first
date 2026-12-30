@@ -102,6 +102,16 @@ class AgentChatTests(unittest.TestCase):
             self.reply(valid | invalid)
             self.assertEqual(self.call(endpoint="/api/pr-draft")[0], 400)
 
+    def test_pr_translates_explicit_verification_only(self):
+        self.payload = {"mode": "compose", "provider": "openai", "title": "Audit",
+                        "summary": "Fix flags", "verification": "4 tests passed"}
+        result = {"title": "Fix flags", "titleZh": "修复参数", "summary": "Fix flags.",
+                  "summaryZh": "修复参数。", "verificationZh": "4 个测试通过"}
+        self.reply(result)
+        self.assertEqual(self.call(endpoint="/api/pr-draft"), (200, result))
+        self.payload["before"] = "PRIVATE"
+        self.assertEqual(self.call(endpoint="/api/pr-draft")[0], 400)
+
     def test_translate_only_returns_local_review(self):
         self.payload = {"mode": "translate", "title": "Fix", "body": "Skipped. Related to #32"}
         valid = {"titleZh": "修复问题", "bodyZh": "已跳过。关联 #32"}

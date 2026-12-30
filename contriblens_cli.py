@@ -1,4 +1,5 @@
-"""Compare a local Git HEAD and a ContribLens patch in two offline Docker containers.
+"""Compare Git HEAD with a ContribLens patch. Use Docker for untrusted projects.
+For a reviewed, trusted project only, --local runs on this host with explicit assertions.
 
 Use a local Linux image containing /bin/sh, tar and the test dependencies:
 python3 contriblens_cli.py --repo ./project --patch change.patch --image python:3.12-slim \
@@ -13,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -155,10 +157,47 @@ def _run_container(directory, image, command):
     return {"passed": code == 0 and not no_tests, "exitCode": code, "output": output}
 
 
-def verify(repo, patch, image, command):
+def _run_local(source, command, expected, artifact):
+    """Only for trusted code. Fresh copies prevent baseline outputs passing the second run."""
+    with tempfile.TemporaryDirectory(prefix="contriblens-run-") as tmp:
+        work = Path(tmp) / "source"
+        shutil.copytree(source, work)
+        if artifact:
+            validate_path(artifact)
+            target = work / artifact
+            if target.exists():
+                raise ValueError("断言产物必须是测试新生成的文件。")
+        env = {k: v for k, v in os.environ.items()
+               if k.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LANG", "LC_ALL", "PATHEXT"}}
+        env.update(HOME=tmp, USERPROFILE=tmp, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
+        with tempfile.TemporaryFile() as stream:
+            run = subprocess.run(command, cwd=work, env=env, stdin=subprocess.DEVNULL,
+                                 stdout=stream, stderr=subprocess.STDOUT, timeout=120)
+            stream.seek(max(0, stream.tell() - 8192))
+            output = stream.read().decode("utf-8", "replace")
+        checks = []
+        if expected:
+            checks.append({"name": "输出包含 " + expected, "passed": expected in output})
+        if artifact:
+            exists = (target.is_file() and not target.is_symlink()
+                      and target.resolve().is_relative_to(work.resolve()) and target.stat().st_size > 0)
+            checks.append({"name": "生成非空文件 " + artifact, "passed": exists})
+        no_tests = re.search(r"\b(?:Ran 0 tests|no tests ran|collected 0 items)\b", output, re.I)
+        passed = run.returncode == 0 and not no_tests and all(c["passed"] for c in checks)
+        return {"passed": passed, "exitCode": run.returncode, "output": output, "assertions": checks}
+
+
+def verify(repo, patch, image, command, *, local=False, expected=None, artifact=None):
     if not command or not command[0] or command[0].startswith("-"):
-        raise ValueError("请在 -- 后显式指定容器内要运行的回归命令。")
-    if not image or image.startswith("-") or any(c.isspace() for c in image):
+        raise ValueError("请在 -- 后显式指定要运行的回归命令。")
+    if local:
+        if image or not ((expected or "").strip() or artifact) or (expected and len(expected) > 512):
+            raise ValueError("本机验证需要 --expect-output 或 --expect-file 断言。")
+        if expected is not None and not expected.strip():
+            raise ValueError("输出断言不能为空。")
+    elif expected or artifact:
+        raise ValueError("产物断言仅适用于 --local 模式。")
+    elif not image or image.startswith("-") or any(c.isspace() for c in image):
         raise ValueError("请输入本地镜像名称。")
     paths = _patch_paths(patch)
     with tempfile.TemporaryDirectory(prefix="contriblens-") as tmp:
@@ -179,11 +218,16 @@ def verify(repo, patch, image, command):
                     for path, row in zip(paths, records))):
             raise ValueError("Git 识别的修改与补丁中的文件列表不一致。")
         _git(directory, "apply", "--check", "-", data=patch)
-        baseline = _run_container(directory, image, command)
+        def run():
+            if local:
+                return _run_local(directory, command, expected, artifact)
+            return _run_container(directory, image, command)
+
+        baseline = run()
         _git(directory, "apply", "-", data=patch)
-        result = _run_container(directory, image, command)
+        result = run()
     return {
-        "version": 1, "commit": commit, "patchSha256": hashlib.sha256(patch).hexdigest(),
+        "version": 2 if local else 1, "commit": commit, "patchSha256": hashlib.sha256(patch).hexdigest(),
         "command": shlex.join(command), "image": image, "baseline": baseline, "result": result,
     }
 
@@ -192,7 +236,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--patch", type=Path, required=True)
-    parser.add_argument("--image", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--image")
+    mode.add_argument("--local", action="store_true", help="仅用于可信项目，直接在本机运行，非沙箱")
+    parser.add_argument("--expect-output", help="要求输出最后 8 KiB 包含此文本")
+    parser.add_argument("--expect-file", help="要求新生成指定相对路径的非空文件")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -202,7 +250,8 @@ def main():
         with args.patch.open("rb") as handle:
             patch = handle.read(MAX_PATCH + 1)
         command = args.command[1:] if args.command[:1] == ["--"] else args.command
-        record = verify(args.repo, patch, args.image, command)
+        record = verify(args.repo, patch, args.image, command, local=args.local,
+                        expected=args.expect_output, artifact=args.expect_file)
         with args.output.open("x", encoding="utf-8") as output:
             json.dump(record, output, ensure_ascii=False, indent=2)
         print(f"回归记录已写入 {args.output}，请核对测试输出。")
@@ -210,7 +259,7 @@ def main():
     except subprocess.CalledProcessError as exc:
         print("Git 检查失败：" + exc.stderr.decode("utf-8", "replace")[-1000:], file=sys.stderr)
     except subprocess.TimeoutExpired:
-        print("Git 或 Docker 操作超时，未生成回归记录。", file=sys.stderr)
+        print("Git 或验证命令超时，未生成回归记录。", file=sys.stderr)
     except (OSError, ValueError) as exc:
         print(f"无法验证补丁（需 Git、Docker 和本地镜像）：{exc}", file=sys.stderr)
     return 2

@@ -213,6 +213,35 @@ def recent_reviews(client, repo, number):
     return None
 
 
+def branch_pr(client, repo, fork, branch, base):
+    """Match the live branch tip and both repositories, never just the PR title."""
+    fork_repo = f"{fork}/{repo.split('/')[1]}"
+    meta, _ = client.get(f"/repos/{fork_repo}")
+    if (meta["private"] or meta["full_name"].lower() != fork_repo.lower()
+            or (meta.get("parent") or {}).get("full_name", "").lower() != repo.lower()):
+        raise ScanError(409, "该公开 Fork 与目标上游不匹配。")
+    info, _ = client.get(f"/repos/{fork_repo}/branches/{quote(branch, safe='')}")
+    sha = info["commit"]["sha"]
+    if info["name"] != branch or not SHA.fullmatch(sha):
+        raise ScanError(409, "无法核对来源分支和提交。")
+    head = quote(f"{fork}:{branch}", safe="")
+    rows, more = client.get(f"/repos/{repo}/pulls?state=all&head={head}&base={quote(base, safe='')}&per_page=100")
+    matches = []
+    for pr in rows:
+        src, dst = pr["head"], pr["base"]
+        if (src["ref"] != branch or dst["ref"] != base or
+                (src.get("repo") or {}).get("full_name", "").lower() != fork_repo.lower()
+                or dst["repo"]["full_name"].lower() != repo.lower()):
+            continue
+        if src["sha"] == sha:
+            matches.append(pr["number"])
+        elif pr["state"] == "open":
+            raise ScanError(409, "同一分支已有开放 PR，但提交尚未同步，请稍后核对。")
+    if more or len(matches) > 1:
+        raise ScanError(409, "无法确定唯一 PR，请按编号关联。")
+    return {"sha": sha, "number": matches[0] if matches else None}
+
+
 def pull_request(client, repo, number):
     data, _ = client.get(f"/repos/{repo}/pulls/{number}")
     state = data["state"]

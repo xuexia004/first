@@ -5,8 +5,15 @@ const results = { pass: 'Passed', fail: 'Failed', skip: 'Skipped' }
 const zhResults = { pass: '通过', fail: '未通过', skip: '已跳过' }
 const han = /\p{Script=Han}/u
 
+export function evidenceWarning(text = '') {
+  if (/\p{Script=Han}/u.test(text)) return '请用英文填写公开摘要，中文说明可保留在本地验证记录。'
+  if (/(?:[A-Z]:[\\/]|\/(?:home|Users)\/|gh[pousr]_|github_pat_|sk-[a-z0-9]{12}|bearer\s+\S+|BEGIN [A-Z ]*PRIVATE KEY)/i.test(text))
+    return '摘要可能包含本地路径或凭据，请移除后再公开。'
+  return ''
+}
+
 export type ChineseReview = { sourceTitle: string; sourceBody: string; titleZh: string; bodyZh: string }
-export type BilingualCopy = { title: string; summary: string; titleZh: string; summaryZh: string }
+export type BilingualCopy = { title: string; summary: string; titleZh: string; summaryZh: string; verificationZh?: string }
 
 export function currentReview(review: ChineseReview | undefined, title: string, body: string) {
   return review?.sourceTitle === title && review.sourceBody === body ? review : undefined
@@ -20,7 +27,7 @@ export type DraftBasis = {
 
 // Explicit allowlist for public PRs. Commands, output, and private notes are
 // never copied, even when an imported result is subsequently marked manual.
-function sections(issue: Issue, work: Work, description: string, zh = false) {
+function sections(issue: Issue, work: Work, description: string, zh = false, verificationZh?: string) {
   const { check, path, ref, outcome } = work
   const summary = [
     issue.demo && (zh ? '**仅供本地演练。**' : '**Local simulation only.**'),
@@ -31,12 +38,13 @@ function sections(issue: Issue, work: Work, description: string, zh = false) {
       : path && (zh ? '文件 ' : 'File: ') + path,
     check && (zh ? `改动 +${check.added} / -${check.removed} 行` : `Patch: +${check.added} / -${check.removed} lines`),
     ref && (zh ? '基线提交 ' : 'Base commit: ') + ref,
-    (zh ? '关联 Issue #' : 'Related to #') + issue.number,
+    (work.fixesIssue ? (zh ? '修复 #' : 'Fixes #') : (zh ? '关联 Issue #' : 'Related to #')) + issue.number,
   ].filter(Boolean).join('\n\n')
 
-  const exits = work.origin === 'docker' && work.exits
+  const exits = (work.origin === 'docker' || work.origin === 'local') && work.exits
   const checks = check && `${check.checks.filter(c => c.passed).length}/${check.checks.length}`
   const evidence = [
+    !evidenceWarning(work.publicVerification) && work.publicVerification?.trim() && (zh ? verificationZh || work.publicVerification.trim() : work.publicVerification.trim()),
     check?.checks.length && (zh ? `补丁检查通过 ${checks} 项` : `Patch checks: ${checks} passed`),
     outcome && (zh ? '记录的结果为' + zhResults[outcome] : 'Reported result: ' + results[outcome]),
     exits && Number.isSafeInteger(exits.before) && (zh ? '修改前退出码 ' : 'Before: Exit ') + exits.before,
@@ -63,7 +71,7 @@ export function generatePR(issue: Issue, work: Work) {
 export function bilingualDraft(issue: Issue, work: Work, copy: BilingualCopy) {
   const title = copy.title
   const body = sections(issue, work, copy.summary).body
-  const bodyZh = sections(issue, work, copy.summaryZh, true).body
+  const bodyZh = sections(issue, work, copy.summaryZh, true, copy.verificationZh).body
   return {
     title, body, bodyBasis: generatePR(issue, work).basis,
     localReview: { sourceTitle: title, sourceBody: body, titleZh: copy.titleZh, bodyZh },
