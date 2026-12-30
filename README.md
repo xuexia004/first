@@ -410,6 +410,7 @@ docker run -d --name contriblens-v05 --restart unless-stopped \
 ```sh
 python3 -B tests/graph_journey.py /usr/bin/chromium
 python3 -B tests/agent_desktop.py /usr/bin/chromium
+python3 -B tests/dev_proxy.py /usr/bin/chromium
 python3 -B tests/feed_desktop.py /usr/bin/chromium
 python3 -B tests/menus_desktop.py /usr/bin/chromium
 python3 -B tests/notes_desktop.py /usr/bin/chromium

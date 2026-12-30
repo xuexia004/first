@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "python3 dev.py",
+    "dev": "python dev.py",
     "build": "tsc --noEmit && vite build && node scripts/check-frontend.mjs dist",
     "build:demo": "tsc --noEmit && vite build --mode showcase && node scripts/standalone.mjs && node scripts/check-frontend.mjs showcase",
     "start": "python3 -m backend.app",

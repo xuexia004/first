@@ -14,6 +14,9 @@ export default defineConfig(({ mode }) => ({
     },
   }),
   server: {
-    proxy: { '/api': process.env.CONTRIBLENS_API || 'http://127.0.0.1:3000' },
+    proxy: {
+      // The API checks Origin against Host for guest requests on any Vite port.
+      '/api': { target: process.env.CONTRIBLENS_API || 'http://127.0.0.1:3000', changeOrigin: false },
+    },
   },
 }))
