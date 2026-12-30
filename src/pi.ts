@@ -32,6 +32,11 @@ export async function runPi(options: {
 }) {
   const { text, tools, history, signal, onTrace, plan, decide } = options
   const turns = options.graphRun ? 8 : 4
+  // A lookup is terminal unless the current request also asks for a later step.
+  // Merely rehearsing a source lookup must not authorize a patch suggestion.
+  const continueAfterLookup = options.graphRun || (decide
+    ? /suggest_patch|check_patch|prepare_pr|再修改|生成补丁|全流程|演练\s*(?:修复|修改)|然后.*(?:修复|修改|检查)/.test(text)
+    : plan.length > 1)
   const steps = new Map<string, Trace>()
   const results: string[] = []
   const messages: Message[] = [...history.slice(-6), { role: 'user', content: text }]
@@ -67,8 +72,7 @@ export async function runPi(options: {
     let decision: Decision
     // A generated patch must pass through the local diff checker before preview.
     if (last?.role === 'toolResult' && (last.toolName === 'prepare_pr' ||
-        (last.toolName === 'find_source' && !options.graphRun && (plan.length <= 1 && !decide ||
-          !!decide && !/suggest_patch|check_patch|prepare_pr|再修改|生成补丁|全流程|然后.*(?:修复|修改|检查)/.test(text))) ||
+        (last.toolName === 'find_source' && !continueAfterLookup) ||
         (last.toolName === 'check_patch' && steps.has('suggest_patch')))) {
       // The proposal is still a preview. More planning would read the old
       // workspace and could replace a checked diff or lose it on API failure.

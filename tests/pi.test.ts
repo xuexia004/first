@@ -48,10 +48,38 @@ test('local planner receives results and can only choose unused tools', async ()
 })
 test('a source-only request returns the evidence without a second planning turn', async () => {
   let calls = 0
-  const evidence = await runPi({ ...options, text: '定位关键词', tools: [{ ...tool, name: 'find_source' }],
-    decide: async () => { calls++; return { tool: 'find_source', text: '' } } })
-  assert.equal(calls, 1)
-  assert.equal(evidence, '没有指派')
+  for (const text of ['定位关键词', '演练定位相关源码']) {
+    const evidence = await runPi({ ...options, text, tools: [{ ...tool, name: 'find_source' }, { ...tool, name: 'suggest_patch' }],
+      decide: async () => { calls++; return { tool: 'find_source', text: '' } } })
+    assert.equal(evidence, '没有指派')
+  }
+  assert.equal(calls, 2)
+})
+test('a repair rehearsal plans through lookup, then checks exactly once without another model call', async () => {
+  const sequence = ['inspect_issue', 'find_source', 'suggest_patch', 'check_patch']
+  for (const text of ['演练修复与验证', '全流程演练修复与验证']) {
+    const executed: string[] = []
+    let calls = 0
+    const answer = await runPi({
+      ...options, text, plan: [],
+      tools: sequence.map(name => ({ ...tool, name, run: async () => { executed.push(name); return name } })),
+      decide: async (_, available) => {
+        assert.deepEqual(available.map(t => t.name), sequence.slice(calls))
+        return { tool: sequence[calls++], text: '' }
+      },
+    })
+    assert.equal(calls, 3)
+    assert.deepEqual(executed, sequence)
+    assert.equal(answer, sequence.join('\n\n'))
+  }
+})
+test('the model cannot plan a fifth general-purpose tool call', async () => {
+  const executed: string[] = []
+  const tools = ['a', 'b', 'c', 'd', 'e'].map(name => ({
+    ...tool, name, run: async () => { executed.push(name); return name },
+  }))
+  await runPi({ ...options, tools, decide: async (_, remaining) => ({ tool: remaining[0].name, text: '' }) })
+  assert.deepEqual(executed, ['a', 'b', 'c', 'd'])
 })
 test('malformed final JSON retries only the explanation, never the completed tool', async () => {
   let calls = 0, executed = 0

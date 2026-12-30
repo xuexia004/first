@@ -34,11 +34,7 @@ def open_demo(page, number):
     return panel(page)
 
 
-def demo(page, url):
-    page.goto(url + "/?demo=1")
-    aside = open_demo(page, 218)
-    ask(aside, "演练修复与验证")
-    expect(aside).to_contain_text("DemoClient(timeout=60)")
+def assert_preview_only(page):
     # Preview is read-only. No patch, staged file or evidence sign-off yet.
     expect(page.locator(".flow-footer")).to_contain_text("0 / 4")
     note = page.evaluate("""() => new Promise((resolve, reject) => {
@@ -52,6 +48,47 @@ def demo(page, url):
     })""")
     assert not note.get("verified")
     assert not any(note["work"].get(k) for k in ("path", "edited", "check", "outcome"))
+
+
+def planned_repair(page, url):
+    """Use the real Pi client and lab. Choose tools by turn, independent of prompt wording."""
+    sequence = ["inspect_issue", "find_source", "suggest_patch"]
+    calls, actions, patches = [], [], []
+
+    def plan(route):
+        available = {tool["name"] for tool in route.request.post_data_json["tools"]}
+        assert not available.intersection(calls), (calls, available)
+        tool = sequence[len(calls)]
+        assert tool in available, (tool, available)
+        calls.append(tool)
+        route.fulfill(json={"tool": tool, "text": ""})
+
+    def observe(request):
+        if request.url == url + "/api/lab":
+            actions.append(request.post_data_json["action"])
+
+    page.route("**/api/agent", plan)
+    page.on("request", observe)
+    page.goto(url + "/?demo=1")
+    aside = open_demo(page, 218)
+    for question in ("演练修复与验证", "全流程演练修复与验证"):
+        calls.clear()
+        actions.clear()
+        ask(aside, question)
+        expect(aside.get_by_role("button", name="采纳补丁并查看验证")).to_be_visible()
+        expect(aside.locator(".pi-preview")).to_contain_text("DemoClient(timeout=60)")
+        patches.append(aside.locator(".pi-preview").inner_text())
+        assert calls == sequence and actions == ["example", "check"], (calls, actions)
+        assert_preview_only(page)
+    assert patches[0] == patches[1]
+
+
+def demo(page, url):
+    page.goto(url + "/?demo=1")
+    aside = open_demo(page, 218)
+    ask(aside, "演练修复与验证")
+    expect(aside).to_contain_text("DemoClient(timeout=60)")
+    assert_preview_only(page)
     page.get_by_role("checkbox", name="我已核对 Issue 原文").check()
     page.get_by_role("button", name="保存草稿", exact=True).click()
     aside.get_by_role("button", name="采纳补丁并查看验证").click()
@@ -270,7 +307,7 @@ if __name__ == "__main__":
                 route.abort()
 
         try:
-            for scenario in (demo, api_models, search, check_duplicates):
+            for scenario in (planned_repair, demo, api_models, search, check_duplicates):
                 page = browser.new_page(viewport={"width": 1440, "height": 900})
                 page.set_default_timeout(8000)
                 page.context.route("**/*", offline)
