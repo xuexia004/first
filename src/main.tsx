@@ -846,6 +846,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           </div>
           <Workspace
             committed={sync.committed}
+            localCodex={account.localCodex}
             cleanupSession={account.local && account.session?.user.id.match(/^\d+$/) ? account.session : undefined}
             onStatus={onStatus}
             key={issueId(review)}

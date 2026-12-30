@@ -2,6 +2,7 @@ import type { ActiveSession } from './cloudSync'
 
 export type Identity = {
   local?: boolean
+  localCodex?: boolean
   setup?: boolean
   configured: boolean
   unavailable?: boolean
@@ -23,9 +24,9 @@ async function fetchIdentity(): Promise<Identity> {
       message: '站点访问已过期，请重新登录后重试。',
     }
   if (!response.ok) throw Error()
-  const { configured, setup, local, user, csrf } = await response.json()
+  const { configured, setup, local, localCodex, user, csrf } = await response.json()
   if (typeof configured !== 'boolean' || (user && (!/^(local-)?\d+$/.test(user.id) || !csrf))) throw Error()
-  return { configured, setup, local, session: user ? { user, csrf } : undefined }
+  return { configured, setup, local, localCodex: localCodex === true, session: user ? { user, csrf } : undefined }
 }
 
 export async function identity(): Promise<Identity> {

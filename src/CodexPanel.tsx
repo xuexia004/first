@@ -8,7 +8,10 @@ import { codexPatchStats, parseCodexResult, type CodexResult } from './codexResu
 const basic = '复现原问题，覆盖正常路径和边界条件。补充回归测试，确认保留现有默认行为。'
 const labels = { passed: '通过', failed: '失败', skipped: '未运行' }
 
-export function CodexPanel({ issue, work, update, verified, stale, toast, go }: StepProps & {verified: boolean}) {
+export function CodexPanel({ issue, work, update, verified, stale, toast, go, localCodex }: StepProps & {
+  verified: boolean
+  localCodex?: boolean
+}) {
   const { busy, run, status } = useJob()
   const c = work.codex
   const [expanded, expand] = useState(false)
@@ -21,7 +24,7 @@ export function CodexPanel({ issue, work, update, verified, stale, toast, go }: 
   const file = useRef<HTMLInputElement>(null)
   const locked = !verified || stale || !!work.pr?.tracked
   const inUse = !!(work.check?.patch || modifiedFiles(work).length || work.before || work.after || work.command)
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+  const local = localCodex && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
   async function pack() {
     const query = new URLSearchParams({ repo: issue.repo, number: String(issue.number) })
     const [tree, related] = await Promise.all([
@@ -124,10 +127,11 @@ export function CodexPanel({ issue, work, update, verified, stale, toast, go }: 
     <Panel title={preview ? '审阅返回结果' : report ? '已接收修改' : '等待 Codex 返回'} icon={<FileCheck />}>
       <div className="codex-actions">
         {local && <button className="btn primary" disabled={busy} onClick={() => receive()}>读取本机结果</button>}
-        <button className="btn" disabled={busy} onClick={() => file.current?.click()}><Upload />导入 result.json</button>
+        <button className={local ? 'btn' : 'btn primary'} disabled={busy} onClick={() => file.current?.click()}><Upload />导入 result.json</button>
         <input type="file" hidden ref={file} accept=".json" aria-label="Codex 结果文件"
           onChange={e => { const f = e.target.files?.[0]; if (f) receive(f); e.target.value = '' }} />
       </div>
+      {!local && !shown && <p className="explain">请选择本机文件 <code>~/.contriblens/codex/{task.id}/result.json</code>。</p>}
       {status}
       {!shown && <p className="explain">命令完成后，在这里核对文件差异、测试和风险。此页可关闭，稍后从贡献记录继续。</p>}
       {shown && diff && stats && <>

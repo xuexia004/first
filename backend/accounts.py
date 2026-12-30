@@ -215,8 +215,14 @@ def install_accounts(app: FastAPI, local_dir=None):
     def authorized(request: Request, operation: Literal["session", "snapshot", "logout", "change", "fork"],
                    body: bytearray | None = None):
         raw = request.cookies.get(session_cookie, "")
-        guest = _json({"configured": provider is not None, "user": None,
-                       **({"local": True} if local else {}),
+        features = {"local": True} if local else {}
+        if operation == "session" and local_dir is not None:
+            # The local reader is mounted independently of the account engine.
+            from .codex_results import direct_origin
+            origin = direct_origin(request)
+            if origin and (not settings[2] or origin == settings[2]):
+                features["localCodex"] = True
+        guest = _json({"configured": provider is not None, "user": None, **features,
                        **({"setup": True} if registration and not provider else {})})
         denied = guest if operation == "session" else _error(401, "登录已失效，请重新登录。")
         if not engine or not TOKEN.fullmatch(raw):
@@ -236,7 +242,7 @@ def install_accounts(app: FastAPI, local_dir=None):
                 uid = session.owner_id
                 if operation == "session":
                     return _json({"configured": provider is not None, "csrf": session.csrf,
-                                  **({"local": True} if local else {}),
+                                  **features,
                                   "user": {"id": str(uid) if uid > 0 else f"local-{-uid}",
                                            "login": db.get(User, uid).login}})
                 token = request.headers.get("x-csrf-token", "")

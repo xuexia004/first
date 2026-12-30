@@ -46,6 +46,18 @@ class CodexResults(unittest.TestCase):
         return self.enterContext(TestClient(app, base_url=ORIGIN, client=(peer, 4567),
                                             headers={"Origin": origin} if origin else {}))
 
+    def test_session_advertises_only_direct_local_collection(self):
+        session = "/api/session"
+        self.assertTrue(self.browser(self.app, origin=None).get(session).json()["localCodex"])
+        self.assertFalse(self.browser(create_app()).get(session).json().get("localCodex"))
+        self.assertFalse(self.browser(self.app, peer="192.0.2.1").get(session).json().get("localCodex"))
+        for headers in ({"Host": "other.example"}, {"Host": "127.0.0.1:5173"},
+                        {"Via": "proxy"}, {"X-Forwarded-Host": "localhost"}):
+            self.assertFalse(self.client.get(session, headers=headers).json().get("localCodex"))
+        user = {"username": "Alice", "password": "local-only-example"}
+        self.assertEqual(self.client.post("/api/auth/local/register", json=user).status_code, 201)
+        self.assertTrue(self.client.get(session).json()["localCodex"])
+
     def test_local_result_only_raw_no_cache(self):
         response = self.client.post(URL, json={"id": TASK})
         self.assertEqual(response.content, self.raw)

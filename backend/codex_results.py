@@ -10,14 +10,21 @@ from contriblens_codex import MAX_PATCH, MAX_RESULT, SENSITIVE, UNSAFE_TEXT, val
 from investigation import ScanError
 
 
-def check_local_request(request):
+def direct_origin(request):
+    """A capability hint for GET /api/session. POST must also verify Origin."""
     headers = request.headers
     hosts = headers.getlist("host")
     if (not request.client or request.client.host not in ("127.0.0.1", "::1")
             or len(hosts) != 1 or not re.fullmatch(r"(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?", hosts[0])
-            or headers.getlist("origin") != [f"{request.scope['scheme']}://{hosts[0]}"]
             or os.getenv("CONTRIBLENS_TRUSTED_PROXY", "").strip() or os.getenv("CONTRIBLENS_HTTPS_EDGE") == "1"
             or any(h in {"forwarded", "via", "x-real-ip"} or h.startswith("x-forwarded-") for h in headers)):
+        return None
+    return f"{request.scope['scheme']}://{hosts[0]}"
+
+
+def check_local_request(request):
+    origin = direct_origin(request)
+    if not origin or request.headers.getlist("origin") != [origin]:
         raise ScanError(403, "请在本机工作台直接收回结果。")
     if request.query_params:
         raise ScanError(400, "请仅通过 JSON 正文指定任务编号。")

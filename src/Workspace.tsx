@@ -32,6 +32,7 @@ import type { ActiveSession } from './cloudSync'
 
 type WorkspaceProps = {
   committed: (id: string) => Promise<boolean>
+  localCodex?: boolean
   cleanupSession?: ActiveSession
   issue: Issue
   refresh: () => void
@@ -109,7 +110,7 @@ export function Workspace(props: WorkspaceProps) {
       </div>
       {step === 0 && <Review {...props} />}
       {(step === 1 || (step === 2 && work.codex)) && !issue.demo &&
-        <CodexPanel {...common} key={issueId(issue)} verified={done[0] && !props.refreshing} />}
+        <CodexPanel {...common} key={issueId(issue)} localCodex={props.localCodex} verified={done[0] && !props.refreshing} />}
       {step === 1 && !work.codex && <Investigation {...common} />}
       {step === 2 && !work.codex && <Changes {...common} committed={props.committed} />}
       {step === 3 && <Verification {...common} />}
