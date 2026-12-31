@@ -1,7 +1,8 @@
 """Public GitHub discovery plus read-only repository and Issue history snapshots."""
 
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import lru_cache
 from itertools import zip_longest
@@ -11,7 +12,7 @@ import time
 from urllib.parse import urlencode
 
 from github_search import _issue
-from server import GitHub, REPOSITORY, ScanError, valid_repo
+from server import GitHub, REPOSITORY, ScanError, cached_error, valid_repo
 
 # Match the language controls in src/search.ts. A filter can never introduce
 # another search qualifier or change the public/open constraints.
@@ -21,7 +22,16 @@ _LANGUAGES = {v.lower(): v for v in (
     "Vue", "Lua", "Elixir",
 )}
 _ROTATE = ("Rust", "Go", "JavaScript", "Java", "C++", "Kotlin", "Ruby", "Swift")
-_SEARCH_LOCKS = {language: threading.Lock() for language in _LANGUAGES.values()}
+# Only the fixed, anonymous GitHub queries below may share these snapshots.
+# One pending job per supported language; returning early never spawns a new pool.
+_POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="discover")
+_LOCK = threading.Lock()
+_REPOSITORY_LOCKS = tuple(threading.Lock() for _ in range(64))
+_FRESH = 300
+_STALE = 3600
+_REFRESH_GAP = 30
+_FIRST_BATCH_GRACE = 0.15
+_WAIT_LIMIT = 9
 _INVALID = (KeyError, TypeError, AttributeError, ValueError)
 _RELATED = re.compile(rf"https://github\.com/{REPOSITORY.pattern}/(issues|pull)/([1-9][0-9]*)")
 _PAGE_SIZE = 50
@@ -44,8 +54,7 @@ def _count(value):
     return value
 
 
-@lru_cache(maxsize=24)
-def _stream(language, window):
+def _load_stream(language):
     expression = (
         f'is:issue is:open is:public archived:false no:assignee language:{language} '
         'label:"good first issue","help wanted","documentation"'
@@ -71,37 +80,101 @@ def _stream(language, window):
             items.append({**issue, "pending": True})
         except _INVALID:
             partial = True
-    if not items and data["items"]:
+    if not items and (data["items"] or partial):
         raise ScanError(502, "GitHub 未返回可用的公开 Issue。")
     return items, partial, _now()
 
 
-def _get_stream(language):
-    # Coalesce simultaneous home-page loads. lru_cache alone permits duplicate misses.
-    with _SEARCH_LOCKS[language]:
-        return _stream(language, int(time.monotonic() // 300))
+@dataclass
+class _Snapshot:
+    data: tuple[list, bool, str] | None = None
+    loaded: float = 0
+    pending: Future | None = None
+    retry: float = 0
+    error: tuple[int, str, int] | None = None
 
 
-def discover(language=""):
+@lru_cache(maxsize=len(_LANGUAGES))
+def _stream(language):
+    return _Snapshot()
+
+
+def _refresh(language, entry):
+    # Never hold the cache lock across network I/O. A failed fetch leaves the
+    # previous snapshot and its original fetchedAt intact.
+    result = None
+    error = (502, "GitHub 未返回有效的推荐列表。", 0)
+    try:
+        result = _load_stream(language)
+    except ScanError as exc:
+        error = exc.status, str(exc), exc.retry_after
+    finally:
+        with _LOCK:
+            entry.pending = None
+            if result is not None:
+                entry.data = result
+                entry.loaded = time.monotonic()
+                entry.error = None
+                entry.retry = 0
+            else:
+                entry.error = error
+                # Do not hammer rate-limited GitHub on every partial-result poll.
+                entry.retry = time.monotonic() + (error[2] or (60 if error[0] == 429 else 15))
+
+
+def _snapshots(languages, force):
+    with _LOCK:
+        now = time.monotonic()
+        entries = [_stream(lang) for lang in languages]
+        for language, entry in zip(languages, entries):
+            age = now - entry.loaded
+            if age > _STALE:
+                entry.data = None
+            due = not entry.data or entry.error is not None or age >= (_REFRESH_GAP if force else _FRESH)
+            if due and entry.pending is None and now >= entry.retry:
+                entry.pending = _POOL.submit(_refresh, language, entry)
+        pending = {e.pending for e in entries if e.pending is not None}
+        ready = any(e.data and e.data[0] for e in entries)
+
+    if pending and force:
+        wait(pending, timeout=_WAIT_LIMIT)
+    elif pending and not ready:
+        # A cold visit needs at least one usable language. Allow nearly
+        # simultaneous replies to join it, but don't wait for the slowest.
+        deadline = time.perf_counter() + _WAIT_LIMIT
+        while pending and (remaining := deadline - time.perf_counter()) > 0:
+            _, pending = wait(pending, timeout=remaining, return_when=FIRST_COMPLETED)
+            with _LOCK:
+                ready = any(e.data and e.data[0] for e in entries)
+            if ready:
+                wait(pending, timeout=_FIRST_BATCH_GRACE)
+                break
+
+    with _LOCK:
+        snapshots = [e.data for e in entries if e.data]
+        errors = [(e.error, e.retry) for e in entries if e.error]
+        refreshing = any(e.pending is not None for e in entries)
+        now = time.monotonic()
+        stale = any(e.data and (e.error or now - e.loaded >= _FRESH) for e in entries)
+    if not any(data[0] for data in snapshots):
+        if errors:
+            error, retry = errors[0]
+            raise cached_error(error, retry - now)
+        if refreshing:
+            raise ScanError(504, "GitHub 请求超时，请稍后重试。")
+    return snapshots, refreshing, stale, bool(errors)
+
+
+def discover(language="", refresh="0"):
     preferred = _LANGUAGES.get(language.lower()) if isinstance(language, str) else None
     if language != "" and not preferred:
         raise ScanError(400, "请从支持的编程语言中选择。")
+    if refresh not in ("0", "1"):
+        raise ScanError(400, "刷新参数无效。")
     rotation = _ROTATE[int(time.time() // 3600) % len(_ROTATE)]
     languages = list(dict.fromkeys((preferred or "Python", "TypeScript", rotation, "Python")))[:3]
-    streams, dates, errors = [], [], []
-    partial = False
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        jobs = [pool.submit(_get_stream, lang) for lang in languages]
-        for job in jobs:
-            try:
-                items, incomplete, fetched_at = job.result()
-                streams.append(items)
-                dates.append(fetched_at)
-                partial |= incomplete
-            except ScanError as exc:
-                errors.append(exc)
-    if errors and not any(streams):
-        raise errors[0]
+    snapshots, refreshing, stale, failed = _snapshots(languages, refresh == "1")
+    streams, incomplete, dates = zip(*snapshots)
 
     seen = set()
     per_repo = Counter()
@@ -117,7 +190,8 @@ def discover(language=""):
             seen.add(identity)
             per_repo[repo] += 1
             issues.append(issue)
-    return {"issues": issues[:48], "fetchedAt": min(dates), "partial": partial or bool(errors)}
+    return {"issues": issues, "fetchedAt": min(dates), "partial": any(incomplete) or failed or refreshing,
+            "refreshing": refreshing, "stale": stale}
 
 
 def search_repositories(q="", language="", topic="", stars="0", sort="best", page="1"):
@@ -166,7 +240,10 @@ def _repositories(query, window):
 def repository(repo):
     if not valid_repo(repo):
         raise ScanError(400, "请按 owner/repo 格式输入 GitHub 仓库名。")
-    return _repository(repo.lower(), int(time.monotonic() // 600))
+    # A detail preview and the guide panel can need the same metadata at once.
+    key = repo.lower()
+    with _REPOSITORY_LOCKS[hash(key) % len(_REPOSITORY_LOCKS)]:
+        return _repository(key, int(time.monotonic() // 600))
 
 
 @lru_cache(maxsize=96)

@@ -17,7 +17,7 @@ import assistant_local
 import github_search
 import lab
 import server
-from backend import codegraph, discovery, stars, trends
+from backend import codegraph, contributing, discovery, stars, trends
 from backend.bulletins import Bulletins
 from backend.accounts import install_accounts
 from backend.guard import PublicGZip, SiteFiles, install_guard
@@ -131,7 +131,8 @@ def create_app(local_dir=None):
 
     @app.exception_handler(ScanError)
     async def scan_error(_, exc):
-        return JSONResponse({"error": str(exc)}, status_code=exc.status)
+        headers = {"Retry-After": str(exc.retry_after)} if exc.retry_after else None
+        return JSONResponse({"error": str(exc)}, status_code=exc.status, headers=headers)
 
     @app.get("/api/health")
     def health():
@@ -176,6 +177,7 @@ def create_app(local_dir=None):
                 raise ScanError(500, "任务执行失败，请检查本地服务配置。") from exc
 
     @app.get("/api/discover")
+    @app.get("/api/contributing")
     @app.get("/api/trends")
     @app.get("/api/repo-stars")
     @app.get("/api/star-repos")
@@ -185,7 +187,8 @@ def create_app(local_dir=None):
     def explore(request: Request):
         path = request.scope["route"].path
         action, required, optional = {
-            "/api/discover": (discovery.discover, set(), {"language"}),
+            "/api/discover": (discovery.discover, set(), {"language", "refresh"}),
+            "/api/contributing": (contributing.read, {"repo"}, {"ref", "refresh"}),
             "/api/trends": (trends.trends, set(), {"days", "metric"}),
             "/api/repo-stars": (stars.repo_stars, {"repos"}, set()),
             "/api/star-repos": (stars.search_repos, set(), {"minStars", "maxStars", "language"}),
@@ -212,6 +215,8 @@ def create_app(local_dir=None):
         params = request.query_params
         keys = {"scan": {"repo"}, "search": {"q"}}.get(kind,
             {"repo", "ref", "path"} if kind in ("file", "tree") else {"repo", "number"})
+        if kind == "scan" and "quick" in params:
+            keys.add("quick")
         if kind == "branch-pr":
             keys = {"repo", "fork", "branch", "base"}
         if kind == "context" and params.get("ref"):
@@ -220,7 +225,7 @@ def create_app(local_dir=None):
             raise ScanError(400, "查询参数缺失、重复或不受支持。")
         if kind in ("scan", "search"):
             with capacity(server.SCAN_SLOT):
-                return server.scan(params["repo"]) if kind == "scan" else github_search.search(params["q"])
+                return server.scan_request(**params) if kind == "scan" else github_search.search(params["q"])
         if kind == "evidence":
             with capacity(server.READ_SLOTS):
                 return github_search.evidence(params["repo"], params["number"])

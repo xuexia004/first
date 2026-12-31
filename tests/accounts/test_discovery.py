@@ -1,6 +1,9 @@
 """Public read-only discovery, source tracing and chronological Issue history."""
 import os
+import threading
+import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -45,6 +48,14 @@ class PublicDiscovery(unittest.TestCase):
         self.get = self.enterContext(patch.object(discovery.GitHub, "get"))
         self.client = self.enterContext(TestClient(create_app()))
 
+    def feed_clock(self):
+        # Fix only discovery's clocks, not the HTTP client's timeouts. The
+        # default rotation is Python, TypeScript and Rust at this timestamp.
+        clock = SimpleNamespace(now=100, time=lambda: 0, perf_counter=time.perf_counter)
+        clock.monotonic = lambda: clock.now
+        self.enterContext(patch.object(discovery, "time", clock))
+        return clock
+
     def test_mixed_candidates_with_bounds_and_short_cache(self):
         def stream(path):
             query = parse_qs(urlsplit(path).query)
@@ -57,12 +68,12 @@ class PublicDiscovery(unittest.TestCase):
             owner = lang.replace("+", "plus").replace("#", "sharp")
             return search(*(issue(f"{owner}/project{i}", body="x" * 4000) for i in range(30)))
 
+        clock = self.feed_clock()
         self.get.side_effect = stream
-        with patch("backend.discovery.time.monotonic", return_value=40):
-            data = discovery.discover("dart")
-            self.assertEqual(data, discovery.discover("Dart"))
+        data = discovery.discover("dart")
+        self.assertEqual(data, discovery.discover("Dart"))
         self.assertEqual(self.get.call_count, 3)
-        self.assertEqual(len(data["issues"]), 48)
+        self.assertEqual(len(data["issues"]), 90)
         self.assertEqual(data["issues"][0]["language"], "Dart")
         self.assertEqual(len({i["language"] for i in data["issues"]}), 3)
         self.assertFalse(data["partial"])
@@ -72,9 +83,85 @@ class PublicDiscovery(unittest.TestCase):
             self.assertTrue(item["pending"])
             self.assertIsNone(item["prs"])
             self.assertIsNone(item["discussion"])
-        with patch("backend.discovery.time.monotonic", return_value=400):
-            discovery.discover("Dart")
+        clock.now = 399
+        self.assertEqual(data, discovery.discover("dart"))
+        clock.now = 400
+        discovery.discover("Dart")
+        self.assertFalse(discovery.discover("Dart", refresh="1")["stale"])
         self.assertEqual(self.get.call_count, 6)
+
+    def test_cold_visit_returns_a_partial_batch_and_reuses_unfinished_work(self):
+        self.feed_clock()
+        release = threading.Event()
+
+        def stream(path):
+            lang = parse_qs(urlsplit(path).query)["q"][0].split("language:")[1].split()[0]
+            if lang == "Python":
+                release.wait(3)
+            return search(issue(repo=f"{lang}/app"))
+
+        self.get.side_effect = stream
+        try:
+            for _ in range(2):
+                first = self.client.get("/api/discover").json()
+                self.assertTrue(first["refreshing"])
+                self.assertTrue(first["partial"])
+                self.assertFalse(first["stale"])
+                self.assertEqual([i["language"] for i in first["issues"]], ["TypeScript", "Rust"])
+        finally:
+            release.set()
+        complete = self.client.get("/api/discover?refresh=1").json()
+        self.assertFalse(complete["refreshing"])
+        self.assertFalse(complete["partial"])
+        self.assertEqual([i["language"] for i in complete["issues"]], ["Python", "TypeScript", "Rust"])
+        self.assertEqual(self.get.call_count, 3)
+
+    def test_expired_batch_returns_while_refresh_is_blocked_then_replaces_snapshot(self):
+        clock = self.feed_clock()
+        self.get.return_value = search(issue())
+        previous = discovery.discover()
+        clock.now += 301
+        release = threading.Event()
+
+        def stream(path):
+            release.wait(3)
+            return search(issue(number=8))
+
+        self.get.side_effect = stream
+        try:
+            for _ in range(3):
+                cached = discovery.discover()
+                self.assertTrue(cached["refreshing"])
+                self.assertTrue(cached["stale"])
+                self.assertEqual(cached["fetchedAt"], previous["fetchedAt"])
+                self.assertEqual(cached["issues"], previous["issues"])
+        finally:
+            release.set()
+        fresh = discovery.discover(refresh="1")
+        self.assertEqual([i["number"] for i in fresh["issues"]], [8])
+        self.assertFalse(fresh["stale"])
+        self.assertEqual(self.get.call_count, 6)
+
+    def test_explicit_refresh_cooldown_failure_fallback_and_hard_expiry(self):
+        clock = self.feed_clock()
+        self.get.return_value = search(issue())
+        previous = discovery.discover()
+        clock.now += 29
+        self.assertEqual(previous, discovery.discover(refresh="1"))
+        self.assertEqual(self.get.call_count, 3)
+        clock.now += 1
+        self.get.side_effect = ScanError(429, "limited")
+        for _ in range(2):
+            cached = discovery.discover(refresh="1")
+            self.assertTrue(cached["stale"])
+            self.assertTrue(cached["partial"])
+            self.assertFalse(cached["refreshing"])
+            self.assertEqual(cached["issues"], previous["issues"])
+            self.assertEqual(cached["fetchedAt"], previous["fetchedAt"])
+        self.assertEqual(self.get.call_count, 6)
+        clock.now += 3601
+        with self.assertRaisesRegex(ScanError, "limited"):
+            discovery.discover()
 
     def test_repeated_spam_bad_rows_and_partial_outages(self):
         def stream(path):
@@ -96,18 +183,38 @@ class PublicDiscovery(unittest.TestCase):
         self.assertEqual([(i["repo"], i["number"]) for i in data["issues"]],
                          [(REPO, 7), (REPO, 8), ("another/product", 7), ("user/project", 7)])
 
-    def test_no_fabricated_results_and_failures_not_cached(self):
+    def test_rate_limit_never_fabricates_results_or_repeats_requests_during_backoff(self):
+        clock = self.feed_clock()
         self.get.side_effect = ScanError(429, "limited")
         self.assertEqual(self.client.get("/api/discover").status_code, 429)
         self.get.side_effect = None
         self.get.return_value = search()
+        self.assertEqual(self.client.get("/api/discover").status_code, 429)
+        self.assertEqual(self.get.call_count, 3)
+        clock.now += 60
         data = self.client.get("/api/discover").json()
+        self.assertEqual(self.get.call_count, 6)
         self.assertFalse(data["partial"])
         self.assertEqual(data["issues"], [])
+
+    def test_upstream_retry_after_wins_over_default_backoff_even_for_explicit_refresh(self):
+        clock = self.feed_clock()
+        self.get.side_effect = ScanError(429, "limited", retry_after=9)
+        response = self.client.get("/api/discover")
+        self.assertEqual(response.headers["retry-after"], "9")
+        clock.now += 8
+        self.assertEqual(self.client.get("/api/discover?refresh=1").headers["retry-after"], "1")
+        self.assertEqual(self.get.call_count, 3)
+        clock.now += 1
+        self.get.side_effect = None
+        self.get.return_value = search(issue())
+        self.assertEqual(self.client.get("/api/discover?refresh=1").status_code, 200)
+        self.assertEqual(self.get.call_count, 6)
 
     def test_invalid_parameters_never_reach_github(self):
         for suffix in (
             "discover?language=Python%20repo:x/y", "discover?language=Go&language=Go",
+            "discover?refresh=other", "discover?refresh=1&refresh=0",
             "discover?order=1", "repository?repo=a/..", "repository?repo=a/b&repo=a/b",
             "issue-status?repo=example/project", "issue-status?repo=a/b&number=-1",
             "issue-status?repo=a/b&number=3&page=0", "issue-status?repo=a/b&number=3&page=1001",

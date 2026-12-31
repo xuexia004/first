@@ -19,10 +19,10 @@ import {
   MessageSquare,
   SearchX,
   Sparkles,
-  Star,
   UserRound,
 } from 'lucide-react'
 import { Select } from './Controls'
+import { ContributionGuide } from './ContributionGuide'
 import { assignees, excerpt, issueId, pullRequests, repoName, score, statuses, type Note } from './model'
 import { category, prStatus, scoreParts } from './recommend'
 import type { Issue } from './types'
@@ -90,7 +90,7 @@ type ListProps = {
   repo: string
   setRepo: (s: string) => void
   repos: Issue[]
-  starCount: (issue: Issue) => number | undefined
+  canSortStars: boolean
   sort: string
   setSort: (s: string) => void
   open: () => void
@@ -113,7 +113,7 @@ export function IssueList({
   setRepo,
   repos,
   sort,
-  starCount,
+  canSortStars,
   setSort,
   open,
   drafts,
@@ -163,14 +163,13 @@ export function IssueList({
               ['rank', '推荐分'],
               ['recent', '最近更新'],
               ['comments', '评论数'],
-              ['stars', 'Star 数'],
+              ...(canSortStars ? [['stars', 'Star 数'] as [string, string]] : []),
             ]}
           />
         </header>
-        <div ref={ref}>
+        <div ref={ref} className="issue-rows">
           {rows.map((issue, index) => {
             const id = issueId(issue)
-            const stars = starCount(issue)
             const current = !!selection && issueId(selection) === id && (!compact || expanded)
             return (
               <Fragment key={id}>
@@ -198,11 +197,6 @@ export function IssueList({
                           {repoName(issue)}
                         </span>
                         <span>#{issue.number}</span>
-                        {stars !== undefined && (
-                          <span className="star-value" title={issue.demo ? '演示 Star 数' : '仓库 Star 数'}>
-                            <Star size={13} aria-label="Star" />{stars.toLocaleString('en-US')}
-                          </span>
-                        )}
                         {issue.demo && items.some((i) => !i.demo) && <span>演示</span>}
                         {issue.language && <span className="list-language">{issue.language}</span>}
                         {issue.labels.slice(0, 2).map((l) => (
@@ -298,6 +292,7 @@ export function SourceLink({ issue }: { issue: Issue }) {
 
 export function IssueDetail({
   profile,
+  onRead,
   inProgress,
   issue,
   skills,
@@ -307,6 +302,7 @@ export function IssueDetail({
   drafts,
 }: {
   profile: MatchProfile
+  onRead?: () => void
   inProgress: boolean
   issue: Issue
   skills: string[]
@@ -318,7 +314,7 @@ export function IssueDetail({
   const parts = scoreParts(issue, skills, profile)
   const prs = prStatus(issue)
   return (
-    <article className="card detail" aria-label="Issue 详情">
+    <article className="card detail" aria-label="Issue 详情" onFocus={onRead}>
       <div className="detail-caption">
         <span className={'status ' + category(issue)}>
           {issue.pending && !issue.assignees.length ? '待核实' : statuses[category(issue)]}
@@ -331,6 +327,7 @@ export function IssueDetail({
       </div>
       <Repository issue={issue} />
       <p className="summary">{excerpt(issue)}</p>
+      {!issue.demo && <ContributionGuide repo={issue.repo} preview />}
       <div className="analysis">
         <div className="section-heading">
           <Sparkles size={18} />

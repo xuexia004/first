@@ -55,7 +55,7 @@ export type Findings = {
   source?: { url: string; line: number }
 }
 
-export function requestEvidence(i: Issue, signal?: AbortSignal) {
+export function requestEvidence(i: Pick<Issue, 'repo' | 'number'>, signal?: AbortSignal) {
   return api<Issue>(
     'evidence?' + new URLSearchParams({ repo: i.repo, number: String(i.number) }),
     undefined,
@@ -102,12 +102,13 @@ export function guidedPlan(text: string) {
   return []
 }
 
-export function apiPlanner(focus: Focus, provider: string): Planner {
+export function apiPlanner(focus: Focus, provider: string, memory?: string): Planner {
   const { issue: i, skills, note } = focus
   const work = note?.work ?? {}
   // Exclude file contents, raw test logs, PR notes, and drafts from chat.
   const context = JSON.stringify({
     skills,
+    ...(i && memory && { issueMemory: memory }),
     issue: i && {
       repo: i.repo,
       number: i.number,

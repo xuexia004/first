@@ -77,6 +77,7 @@ export function ScanDialog({
   const [repo, setRepo] = useState(initial || current?.repo || '')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [fullScan, setFullScan] = useState(false)
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
   async function scan() {
@@ -95,7 +96,7 @@ export function ScanDialog({
     const controller = new AbortController()
     request.current = controller
     try {
-      const res = await fetch('/api/scan?repo=' + encodeURIComponent(fullName), {
+      const res = await fetch('/api/scan?repo=' + encodeURIComponent(fullName) + (fullScan ? '' : '&quick=1'), {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(35000)]),
       })
       if (res.status === 401) {
@@ -171,6 +172,11 @@ export function ScanDialog({
             {error}
           </p>
         )}
+        <label className="check scan-depth">
+          <input type="checkbox" checked={fullScan} disabled={busy} onChange={e => setFullScan(e.target.checked)} />
+          扫描时逐条核查讨论和关联 PR
+        </label>
+        <p className="scan-caption">{fullScan ? '完整扫描会花更长时间。' : '先列出 Issue，进入工作区时再核实。'}</p>
         {busy && <p role="status">正在读取 GitHub 的公开记录，请稍候…</p>}
         <footer>
           {!demo && (

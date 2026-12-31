@@ -19,8 +19,9 @@ SOURCE_EXTENSIONS = set("""
 
 
 class ScanError(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, *, retry_after=0):
         self.status = status
+        self.retry_after = retry_after
         super().__init__(message)
 
 
@@ -99,6 +100,13 @@ def _head(client, repo, branch):
     return ref, tree_ref
 
 
+def revision(client, repo, branch, pinned=""):
+    ref, tree_ref = _head(client, repo, pinned or branch)
+    if pinned and ref.lower() != pinned.lower():
+        raise ScanError(409, "GitHub 返回的提交与工作区版本不匹配。")
+    return ref, tree_ref
+
+
 def context(client, repo, meta, number, pinned=""):
     branch = meta["default_branch"]
     if not branch:
@@ -106,9 +114,7 @@ def context(client, repo, meta, number, pinned=""):
     issue, _ = client.get(f"/repos/{repo}/issues/{number}")
     if "pull_request" in issue:
         raise ScanError(422, "请输入 Issue 编号，此编号属于 PR。")
-    ref, tree_ref = _head(client, repo, pinned or branch)
-    if pinned and ref.lower() != pinned.lower():
-        raise ScanError(409, "GitHub 返回的提交与工作区版本不匹配。")
+    ref, tree_ref = revision(client, repo, branch, pinned)
     tree, _ = client.get(f"/repos/{repo}/git/trees/{tree_ref}?recursive=1")
     return {"branch": branch, "ref": ref, **rank_paths(tree, issue)}
 
@@ -159,12 +165,14 @@ def directory(client, repo, meta, ref, path):
     return {"branch": branch, "ref": ref, "path": path, "entries": entries, "truncated": truncated}
 
 
-def source_file(client, repo, ref, path):
+def source_file(client, repo, ref, path, *, expected_sha=None):
     encoded = quote(path, safe="/")
     data, _ = client.get(f"/repos/{repo}/contents/{encoded}?ref={ref}")
     if (not isinstance(data, dict) or data.get("type") != "file" or data.get("path") != path
             or "target" in data or "submodule_git_url" in data):
         raise ScanError(422, "请选择仓库中的普通文件。")
+    if expected_sha is not None and data.get("sha") != expected_sha:
+        raise ScanError(409, "GitHub 返回的文件与目录中的版本不一致。")
     if data["size"] > FILE_LIMIT:
         raise ScanError(413, "文件超过 100 KiB，暂不支持预览。")
     if data["encoding"] != "base64":

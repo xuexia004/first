@@ -39,6 +39,40 @@ class ResponseTests(unittest.TestCase):
 
 
 class ScanTests(unittest.TestCase):
+    def test_quick_preview_skips_evidence_but_preserves_data_for_one_minute(self):
+        server._quick_scan.cache_clear()
+        self.addCleanup(server._quick_scan.cache_clear)
+        rows = [{"number": 18, "pull_request": {}}, *[issue(n) for n in range(17, 0, -1)]]
+        with patch.object(server.GitHub, "get", side_effect=[
+            (META, False), (rows, True),
+            (META, False), ([], False),  # uncached, full scan
+            (META, False), ([issue(20)], False),
+        ]) as get, patch.object(server.time, "monotonic", return_value=120) as now:
+            data = server.scan_request("Demo/Tool", quick="1")
+            self.assertEqual(data, server.scan_request("demo/tool", quick="1"))
+            self.assertEqual(get.call_count, 2)
+            self.assertEqual([i["number"] for i in data["issues"]], list(range(17, 2, -1)))
+            for row in data["issues"]:
+                self.assertTrue(row["pending"])
+                self.assertIsNone(row["prs"])
+                self.assertIsNone(row["discussion"])
+                self.assertNotIn("prCheck", row)
+            self.assertEqual(server.scan_request("demo/tool")["issues"], [])
+            now.return_value = 181
+            self.assertEqual(server.scan_request("demo/tool", quick="1")["issues"][0]["number"], 20)
+            self.assertEqual(get.call_count, 6)
+
+    def test_quick_preview_never_accepts_a_private_or_mismatched_repository(self):
+        server._quick_scan.cache_clear()
+        self.addCleanup(server._quick_scan.cache_clear)
+        for fields in ({"private": True}, {"private": None}, {"full_name": "other/project"}):
+            with self.subTest(fields=fields), patch.object(
+                server.GitHub, "get", return_value=({**META, **fields}, False)
+            ) as get, self.assertRaises(server.ScanError) as exc:
+                server.scan_request("demo/tool", quick="1")
+            self.assertEqual(exc.exception.status, 404)
+            get.assert_called_once()
+
     def test_untrusted_repo_names_never_reach_network(self):
         with patch.object(server.GitHub, "get") as get:
             for name in ("", "foo", "../foo", "foo/..", "foo/bar?x", "foo/bar#issue",
@@ -109,7 +143,30 @@ class ScanTests(unittest.TestCase):
         with patch("server.time.time", return_value=200):
             self.assertIn("30 秒", server.rate_message({"X-RateLimit-Reset": "230"}))
             self.assertIn("9 秒", server.rate_message({"X-RateLimit-Reset": "230", "Retry-After": "9"}))
+            self.assertEqual(server.rate_delay({"Retry-After": "Thu, 01 Jan 1970 00:04:00 GMT"}), 40)
             self.assertNotIn("秒", server.rate_message({"X-RateLimit-Reset": "120"}))
+
+    def test_retry_after_applies_across_clients_but_not_other_quota_buckets(self):
+        with patch("server.time.monotonic", return_value=100) as clock, patch("server.build_opener") as op, \
+                patch.dict(server._LIMITED_UNTIL, core=0, search=0):
+            request = op.return_value.open
+            request.side_effect = HTTPError("https://api.github.com", 429, "limited", {"Retry-After": "9"}, None)
+            with self.assertRaises(server.ScanError) as exc:
+                server.GitHub().get("/repos/demo/tool")
+            self.assertEqual(exc.exception.retry_after, 9)
+            request.side_effect = None
+            response = request.return_value.__enter__.return_value
+            response.read.return_value = b"{}"
+            response.headers = {}
+            clock.return_value += 8
+            with self.assertRaises(server.ScanError) as exc:
+                server.GitHub().get("/repos/other/repo")
+            self.assertEqual(exc.exception.retry_after, 1)
+            request.assert_called_once()
+            server.GitHub().get("/search/issues?q=docs")
+            clock.return_value += 1
+            server.GitHub().get("/repos/other/repo")
+            self.assertEqual(request.call_count, 3)
 
     def test_rate_limit_stops_follow_up_requests(self):
         client = server.GitHub()
@@ -162,6 +219,14 @@ class HTTPTests(unittest.TestCase):
         status, body = self.request("/api/scan?repo=demo/tool&repo=other/lib")
         self.assertEqual(status, 400)
         self.assertIn("error", json.loads(body))
+
+    def test_quick_scan_dispatch_and_parameter_validation(self):
+        with patch.object(server, "_quick_scan", return_value={"issues": []}) as quick:
+            self.assertEqual(self.request("/api/scan?repo=Demo/tool&quick=1")[0], 200)
+            for suffix in ("quick=no", "quick=1&quick=1", "quick=1&extra=query"):
+                self.assertEqual(self.request("/api/scan?repo=demo/tool&" + suffix)[0], 400)
+            quick.assert_called_once()
+            self.assertEqual(quick.call_args.args[0], "demo/tool")
 
     def test_serves_only_dist_files(self):
         with tempfile.TemporaryDirectory() as root:

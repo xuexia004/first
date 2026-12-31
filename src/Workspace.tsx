@@ -14,6 +14,7 @@ import { SaveButton, SourceLink } from './IssueList'
 import { Review } from './Review'
 import { Investigation, Changes, Verification } from './Steps'
 import { CodexPanel } from './CodexPanel'
+import { ContributionGuide } from './ContributionGuide'
 import { PullRequest } from './PullRequest'
 import {
   contributionReport,
@@ -89,6 +90,8 @@ export function Workspace(props: WorkspaceProps) {
         <SaveButton saved={!!note?.saved} onClick={toggle} />
       </div>
       <h1>{issue.title}</h1>
+      {!issue.demo && <ContributionGuide key={issue.repo} repo={issue.repo}
+        sha={work.codex?.task.baseSha || work.ref} review={step === 4} />}
       {step !== 0 && notice && (
         <p role="alert" className="pr-alert">{notice} <button className="text-btn" onClick={() => go(0)}>返回核对</button></p>
       )}

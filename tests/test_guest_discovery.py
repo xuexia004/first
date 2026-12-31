@@ -49,6 +49,7 @@ class GuestDiscovery(unittest.TestCase):
         for path, name, arguments in (
             ("discover", "discover", {}),
             ("discover?language=C%2B%2B", "discover", {"language": "C++"}),
+            ("discover?refresh=1", "discover", {"refresh": "1"}),
             ("repository?repo=demo%2Fapp", "repository", {"repo": "demo/app"}),
             ("issue-status?repo=demo/app&number=2", "issue_status", {"repo": "demo/app", "number": "2"}),
             ("issue-status?page=3&repo=demo%2Fapp&number=2", "issue_status",
@@ -59,9 +60,20 @@ class GuestDiscovery(unittest.TestCase):
                 action.assert_called_once_with(**arguments)
         self.opener.assert_not_called()
 
+    def test_contributing_requires_one_repository_and_optional_pinned_revision(self):
+        ref = "a" * 40
+        with patch("backend.contributing.read", return_value={"status": "missing"}) as read:
+            self.assertEqual(self.request("contributing?repo=a/b&ref=" + ref)["status"], "missing")
+            read.assert_called_once_with(repo="a/b", ref=ref)
+        for path in ("contributing", "contributing?repo=a/b&ref=main",
+                     "contributing?repo=a/b&repo=b/c", "contributing?repo=a/b&path=private"):
+            self.assertIn("error", self.request(path, 400))
+        self.opener.assert_not_called()
+
     def test_invalid_and_non_get_requests_do_not_query_github(self):
         for path in (
             "discover?language=Go&language=Rust", "discover?language=unknown", "discover?extra=yes",
+            "discover?refresh=2", "discover?refresh=1&refresh=1",
             "repository", "repository?repo=", "repository?repo=demo/app&repo=demo/app",
             "issue-status?repo=demo/app", "issue-status?repo=demo/app&number=1&page=0",
             "issue-status?repo=demo/app&number=1&page=1&page=2",

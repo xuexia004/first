@@ -3,6 +3,7 @@ import { ArrowRight, Copy, Download, FileCheck, Package, Terminal, Upload } from
 import { Diff, Panel, useJob } from './Steps'
 import { api, modifiedFiles, resetRun, saveFile, type StepProps } from './workflow'
 import { acceptCodex, makeTask, taskContext, type Leads } from './codexTask'
+import { loadGuidelines } from './ContributionGuide'
 import { codexPatchStats, parseCodexResult, type CodexResult } from './codexResult'
 
 const basic = '复现原问题，覆盖正常路径和边界条件。补充回归测试，确认保留现有默认行为。'
@@ -31,7 +32,8 @@ export function CodexPanel({ issue, work, update, verified, stale, toast, go, lo
       taskContext(issue.repo, issue.number, work.ref || '', api),
       api<Leads>('related-prs?' + query, undefined, AbortSignal.timeout(13000)).catch(() => undefined),
     ])
-    return makeTask(issue, work, tree, goal, related)
+    const policy = await loadGuidelines(issue.repo, tree.ref).catch(() => undefined)
+    return makeTask(issue, work, tree, goal, related, policy)
   }
   if (!c) return <section className="card codex-launch">
     <div className="codex-actions">
@@ -91,6 +93,9 @@ export function CodexPanel({ issue, work, update, verified, stale, toast, go, lo
         <p className="explain">{report ? c.previousSummary : work.summary}</p>
       </details>}
       <p className="ref">{task.context.paths.length} 条候选路径{task.context.truncated && '（部分）'} · {task.context.guide || '请在检出中查找贡献指南'}</p>
+      {task.contribution && <p className="ref">{task.contribution.status === 'ready'
+        ? `已附 ${task.contribution.files.length} 份贡献文件的路径与 ${task.contribution.checks.length} 项核对提示`
+        : '贡献要求尚未完整核实，请在检出中检查指南与 PR 模板。'}</p>}
       <p className="ref">按编号检索 PR · {task.related ? `${task.related.items.length} 条线索${task.related.incomplete ? '（部分结果）' : ''}` : '请查看任务说明，必要时手动核查'}
         {task.related?.items.map(p => <a key={p.number} href={`https://github.com/${task.repo}/pull/${p.number}`}
           target="_blank" rel="noreferrer"> #{p.number} {p.state}</a>)}</p>

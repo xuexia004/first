@@ -30,7 +30,8 @@ class DesktopRoutes(unittest.TestCase):
         self.assertEqual(self.client.get("/fake/github").status_code, 404)
 
     def test_parameters_and_failures(self):
-        for path in ["search?q=x&q=y", "context?repo=a/b", "file?repo=a/b&ref=a&path=x&extra=1"]:
+        for path in ["search?q=x&q=y", "context?repo=a/b", "file?repo=a/b&ref=a&path=x&extra=1",
+                     "scan?repo=a/b&quick=2", "scan?repo=a/b&quick=1&quick=0", "scan?quick=1"]:
             with self.subTest(path=path):
                 self.assertEqual(self.client.get("/api/" + path).status_code, 400)
         with patch("github_search.search", side_effect=server.ScanError(429, "later")):
@@ -48,6 +49,10 @@ class DesktopRoutes(unittest.TestCase):
         with patch("server.scan", return_value={"total": 13}) as scan:
             self.assertEqual(self.client.get("/api/scan?repo=example/project").json()["total"], 13)
             scan.assert_called_once_with("example/project")
+        with patch("server._quick_scan", return_value={"issues": []}) as quick:
+            self.assertEqual(self.client.get("/api/scan?repo=Example/project&quick=1").json(), {"issues": []})
+            quick.assert_called_once()
+            self.assertEqual(quick.call_args.args[0], "example/project")
         with patch("github_search.evidence", return_value={"number": 3}):
             self.assertEqual(self.client.get("/api/evidence?repo=example/project&number=3").json()["number"], 3)
 

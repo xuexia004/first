@@ -339,6 +339,7 @@ export function useAccountData(session?: ActiveSession) {
     : entries.some(i => i.dirty) ? 'pending' : 'idle'
   return {
     ...currentProfile(), saveProfile, onRecords, conversation, sharing, consentToChats,
+    chatKeys: entries.flatMap(item => item.kind === 'conversation' && item.value ? [item.key] : []),
     failed: skillError || settingsError || consentError || storageError, status, conflict, resolve,
   }
 }

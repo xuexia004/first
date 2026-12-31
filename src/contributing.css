@@ -1,0 +1,32 @@
+.contributing { min-width: 0; font-size: 14px; color: var(--ink); margin: 8px 0 }
+.policy-switch {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 0;
+  color: var(--accent-dark); text-align: left; line-height: 1.5;
+}
+.policy-switch > :is(svg,strong) { flex: none }
+.policy-switch > span { color: var(--muted); font-size: 13px }
+.policy-alert .policy-switch > span { color: var(--accent-dark); font-weight: 600 }
+.policy-switch svg:last-child { margin-left: auto }
+.policy-switch[aria-expanded=true] svg:last-child { transform: rotate(180deg) }
+.policy-switch:hover strong { text-decoration: underline; text-underline-offset: 4px }
+.policy-body { font-size: 13px; padding: 0 0 12px; overflow-wrap: anywhere }
+.policy-body p { line-height: 1.6; color: var(--muted); padding-bottom: 6px }
+.policy-body details { border-top: 1px solid var(--line); padding: 6px 0 }
+.policy-body summary { cursor: pointer; font-weight: 620; padding: 3px 0 }
+.policy-body blockquote { font-size: 14px; margin: 4px 0 7px; padding-left: 12px; border-left: 2px solid var(--accent); line-height: 1.65; white-space: pre-line }
+.policy-body a, .guide-files .text-btn { color: var(--accent-dark); font-size: 13px }
+.policy-body svg { vertical-align: middle }
+.guide-files { display: flex; gap: 8px 16px; flex-wrap: wrap; padding-top: 8px }
+.workspace .contributing { border-block: 1px solid var(--line); margin: 14px 0 }
+.workspace .policy-body { max-width: 960px }
+.detail .policy-switch { padding: 3px 0; gap: 6px; flex-wrap: wrap }
+.detail .policy-switch span { order: 3; flex-basis: 100% }
+.detail .policy-switch svg:last-child { margin-left: 0 }
+.detail .contributing { margin: 6px 0 12px }
+@media (min-width: 1010px) {
+  .detail .policy-body { max-height: min(54vh, 640px); overflow-y: auto; padding-right: 10px; scrollbar-width: thin }
+  .explorer .detail { display: flex; flex-direction: column; align-items: stretch }
+  .explorer .detail > .analysis { order: 2; margin-top: 18px; border-bottom: 0 }
+  .explorer .detail > .work-check { padding-top: 8px; border-top: 1px solid var(--rule) }
+  .explorer .detail .btn.wide { flex-shrink: 0 }
+}

@@ -44,7 +44,7 @@ export function OpenTasks({ tasks, open, list, current }: Props & { current: Iss
   )
 }
 
-export const origins = { trends: '仓库趋势', feed: '首页推荐', search: 'GitHub 搜索', scan: '仓库扫描', demo: '演示练习' }
+export const origins = { trends: 'GitHub 热榜', feed: '首页推荐', search: 'GitHub 搜索', scan: '仓库扫描', demo: '演示练习' }
 function TrackedRow({ note, open, archive, onStatus }: {
   note: Note; open: () => void; archive: () => void; onStatus: StatusListener
 }) {

@@ -9,9 +9,11 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from functools import cache
+from email.utils import parsedate_to_datetime
+from functools import cache, lru_cache
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from math import ceil
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -42,18 +44,38 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def rate_message(headers):
+def rate_delay(headers):
     headers = headers or {}
     retry = headers.get("Retry-After", "")
     reset = headers.get("X-RateLimit-Reset", "")
     if re.fullmatch(r"[0-9]{1,6}", retry):
         seconds = int(retry)
-    elif re.fullmatch(r"[0-9]{1,12}", reset):
-        seconds = int(reset) - int(time.time())
     else:
-        seconds = 0
+        try:
+            seconds = ceil(parsedate_to_datetime(retry).timestamp() - time.time())
+        except (TypeError, ValueError, OverflowError, OSError):
+            seconds = int(reset) - int(time.time()) if re.fullmatch(r"[0-9]{1,12}", reset) else 0
+    return seconds if 0 < seconds <= 86400 else 0
+
+
+def rate_message(headers):
+    seconds = rate_delay(headers)
     return (f"GitHub 请求频率超限，预计 {seconds} 秒后恢复。"
-            if 0 < seconds <= 86400 else "GitHub 请求频率超限，请稍后重试。")
+            if seconds else "GitHub 请求频率超限，请稍后重试。")
+
+
+def cached_error(error, remaining):
+    status, message, retry = error
+    if status == 429 and retry:
+        delay = max(1, ceil(remaining))
+        return ScanError(status, rate_message({"Retry-After": str(delay)}), retry_after=delay)
+    return ScanError(status, message)
+
+
+# All requests here are anonymous. Respect GitHub's reset across client
+# instances without letting a core API quota block the separate search quota.
+_RATE_LOCK = threading.Lock()
+_LIMITED_UNTIL = {"core": 0, "search": 0}
 
 
 class GitHub:
@@ -61,13 +83,29 @@ class GitHub:
         self.deadline = time.monotonic() + 25
         self.limited = threading.Event()
         self.limit_notice = rate_message({})
+        self.retry_after = 0
+
+    def _limit(self, bucket, headers):
+        self.retry_after = rate_delay(headers)
+        self.limit_notice = rate_message(headers)
+        if self.retry_after:
+            with _RATE_LOCK:
+                _LIMITED_UNTIL[bucket] = max(_LIMITED_UNTIL[bucket], time.monotonic() + self.retry_after)
+        self.limited.set()
 
     def get(self, path):
         remaining = self.deadline - time.monotonic()
         if remaining <= 0:
             raise ScanError(504, "GitHub 请求超时，请稍后重试。")
+        bucket = "search" if path.startswith("/search/") else "core"
+        with _RATE_LOCK:
+            delay = ceil(_LIMITED_UNTIL[bucket] - time.monotonic())
+        if delay > 0:
+            self.retry_after = delay
+            self.limit_notice = rate_message({"Retry-After": str(delay)})
+            self.limited.set()
         if self.limited.is_set():
-            raise ScanError(429, self.limit_notice)
+            raise ScanError(429, self.limit_notice, retry_after=self.retry_after)
         request = Request(
             "https://api.github.com" + path,
             headers={
@@ -81,8 +119,7 @@ class GitHub:
                 data = json.loads(response.read(8 * 1024 * 1024))
                 has_next = 'rel="next"' in response.headers.get("Link", "")
                 if response.headers.get("X-RateLimit-Remaining") == "0":
-                    self.limit_notice = rate_message(response.headers)
-                    self.limited.set()
+                    self._limit(bucket, response.headers)
                 return data, has_next
         except HTTPError as exc:
             exc.close()
@@ -93,9 +130,12 @@ class GitHub:
             if exc.code == 422:
                 raise ScanError(422, "GitHub 无法处理这些参数，请检查搜索语法、仓库名及筛选条件。") from exc
             if exc.code in (403, 429):
-                self.limit_notice = rate_message(exc.headers)
-                self.limited.set()
-                raise ScanError(429, self.limit_notice) from exc
+                headers = exc.headers or {}
+                if exc.code == 403 and not (headers.get("Retry-After") or headers.get("X-RateLimit-Remaining") == "0"):
+                    # An inaccessible path is not evidence the whole API is exhausted.
+                    raise ScanError(403, "GitHub 拒绝读取该公开内容，请核对仓库权限。") from exc
+                self._limit(bucket, headers)
+                raise ScanError(429, self.limit_notice, retry_after=self.retry_after) from exc
             if 300 <= exc.code < 400:
                 raise ScanError(422, "仓库地址已变更，请使用最新的仓库名。") from exc
             raise ScanError(502, f"GitHub 请求失败（HTTP {exc.code}），请稍后重试。") from exc
@@ -158,13 +198,31 @@ def read_timeline(client, issue, prs):
         return "unavailable"
 
 
-def scan(repo):
+def scan_request(repo, quick="0"):
+    if quick not in ("0", "1"):
+        raise ScanError(400, "扫描模式无效。")
+    if quick == "0":
+        return scan(repo)
+    if not valid_repo(repo):
+        raise ScanError(400, "请按 owner/repo 格式输入 GitHub 仓库名。")
+    return _quick_scan(repo.lower(), int(time.monotonic() // 60))
+
+
+@lru_cache(maxsize=12)
+def _quick_scan(repo, minute):
+    # Only the public list preview may be reused. Full scans and per-issue
+    # evidence checks always go back to GitHub.
+    return scan(repo, quick=True)
+
+
+def scan(repo, *, quick=False):
     if not valid_repo(repo):
         raise ScanError(400, "请按 owner/repo 格式输入 GitHub 仓库名。")
     client = GitHub()
     try:
         meta, _ = client.get(f"/repos/{repo}")
-        if meta["private"] or not valid_repo(meta["full_name"]):
+        if (meta["private"] is not False or not valid_repo(meta["full_name"])
+                or meta["full_name"].lower() != repo.lower()):
             raise ScanError(404, "只能扫描公开的 GitHub 仓库。")
         repo = meta["full_name"]
         issues = []
@@ -200,7 +258,10 @@ def scan(repo):
                 break
     except (TypeError, KeyError, ValueError, AttributeError) as exc:
         raise ScanError(502, "GitHub 返回的数据不完整，请稍后重试。") from exc
-    if issues:
+    if quick:
+        for issue in issues:
+            issue["pending"] = True
+    elif issues:
         snapshot = open_pulls(client, repo, issues)
         with ThreadPoolExecutor(max_workers=3) as pool:
             list(pool.map(lambda issue: read_evidence(client, issue, snapshot), issues))
@@ -266,8 +327,10 @@ class Handler(BaseHTTPRequestHandler):
         # Search text and source file paths belong to the caller, not access logs.
         self.log_message("%s %s %s", self.command, getattr(self, "path", "").partition("?")[0], code)
 
-    def respond(self, status, content, mime):
+    def respond(self, status, content, mime, retry_after=0):
         self.send_response(status)
+        if retry_after:
+            self.send_header("Retry-After", str(retry_after))
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store" if mime.startswith("application/json") else "no-cache")
@@ -276,8 +339,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(content)
 
-    def send_json(self, status, data):
-        self.respond(status, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+    def send_json(self, status, data, retry_after=0):
+        self.respond(status, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8",
+                     retry_after)
 
     def read_json(self):
         if self.headers.get_content_type() != "application/json":
@@ -367,17 +431,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         if request.path in ("/api/search", "/api/evidence", "/api/discover", "/api/trends", "/api/repo-stars",
                             "/api/star-repos", "/api/related-prs", "/api/repository", "/api/issue-status",
-                            "/api/news", "/api/repositories"):
+                            "/api/news", "/api/repositories", "/api/contributing"):
             if self.command != "GET":
                 self.send_json(405, {"error": "仅支持 GET 请求。"})
                 return
             # Import after startup: both modules use the GitHub client in this file.
-            from backend import discovery, stars, trends
+            from backend import contributing, discovery, stars, trends
             from github_search import evidence, related_prs, search
             action, required, optional = {
                 "/api/search": (lambda q: search(q), {"q"}, set()),
                 "/api/evidence": (evidence, {"repo", "number"}, set()),
-                "/api/discover": (discovery.discover, set(), {"language"}),
+                "/api/discover": (discovery.discover, set(), {"language", "refresh"}),
+                "/api/contributing": (contributing.read, {"repo"}, {"ref", "refresh"}),
                 "/api/news": (lambda topic: _guest_feeds().read(topic), {"topic"}, set()),
                 "/api/repositories": (discovery.search_repositories, set(),
                                       {"q", "language", "topic", "stars", "sort", "page"}),
@@ -399,12 +464,12 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 result = action(**{key: values[0] for key, values in params.items()})
             except ScanError as exc:
-                status, result = exc.status, {"error": str(exc)}
+                status, result, delay = exc.status, {"error": str(exc)}, exc.retry_after
             else:
-                status = 200
+                status, delay = 200, 0
             finally:
                 slot.release()
-            self.send_json(status, result)
+            self.send_json(status, result, delay)
             return
         if request.path in ("/api/context", "/api/file", "/api/tree", "/api/pr", "/api/branch-pr"):
             if self.command != "GET":
@@ -423,7 +488,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 result = investigate(kind, **{key: values[0] for key, values in params.items()})
             except ScanError as exc:
-                self.send_json(exc.status, {"error": str(exc)})
+                self.send_json(exc.status, {"error": str(exc)}, exc.retry_after)
                 return
             self.send_json(200, result)
             return
@@ -432,21 +497,21 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(405, {"error": "仅支持 GET 请求。"})
                 return
             params = parse_qs(request.query, keep_blank_values=True)
-            if len(params.get("repo", [])) != 1:
-                self.send_json(400, {"error": "请输入一个 GitHub 仓库名。"})
+            if not {"repo"} <= params.keys() <= {"repo", "quick"} or any(len(v) != 1 for v in params.values()):
+                self.send_json(400, {"error": "扫描参数缺失、重复或不受支持。"})
                 return
             if not SCAN_SLOT.acquire(blocking=False):
                 self.send_json(429, {"error": "正在扫描其他仓库，请稍后重试。"})
                 return
             try:
-                result = scan(params["repo"][0])
+                result = scan_request(**{key: values[0] for key, values in params.items()})
             except ScanError as exc:
-                status, result = exc.status, {"error": str(exc)}
+                status, result, delay = exc.status, {"error": str(exc)}, exc.retry_after
             else:
-                status = 200
+                status, delay = 200, 0
             finally:
                 SCAN_SLOT.release()
-            self.send_json(status, result)
+            self.send_json(status, result, delay)
             return
 
         try:

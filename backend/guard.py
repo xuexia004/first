@@ -16,7 +16,7 @@ from .accounts import _configured_origin
 
 # Anonymous GitHub data only. Keep credentials, sync records, patches and model replies out of gzip.
 PUBLIC_READS = {"/api/" + name for name in (
-    "scan", "search", "discover", "repository", "repositories", "news", "repo-stars", "star-repos",
+    "scan", "search", "discover", "contributing", "repository", "repositories", "news", "repo-stars", "star-repos",
     "related-prs", "trends", "issue-status", "context", "file", "tree", "evidence", "pr", "branch-pr"
 )}
 FINGERPRINT = re.compile(r"/assets/[^/]+-[A-Za-z0-9_-]{8}\.(?:js|css|woff2|webp|png|svg)")
@@ -50,6 +50,8 @@ class PublicGZip(GZipMiddleware):
 
 def budget(path):
     # Per minute, per client. Separate login, expensive work, and normal session polling.
+    if path == "/api/contributing":
+        return "contributing", 10
     if path in ("/api/search", "/api/scan", "/api/discover", "/api/repositories", "/api/star-repos", "/api/related-prs"):
         return "search", 12
     if path in ("/api/repo-stars", "/api/trends"):

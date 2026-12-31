@@ -6,7 +6,7 @@ import type { Issue } from './types'
 export function Repository({ issue, full = false }: { issue: Issue; full?: boolean }) {
   const { meta, failed, retry } = useRepository(issue)
   const url = !issue.demo ? 'https://github.com/' + issue.repo : undefined
-  const format = (n: number) => n.toLocaleString('en-US')
+  const format = (n: number) => Number.isFinite(n) ? n.toLocaleString('en-US') : '未知'
   return (
     <section className={'repository ' + (full ? 'card repo-full' : 'repo-preview')}>
       <div className="repo-heading">
@@ -27,7 +27,7 @@ export function Repository({ issue, full = false }: { issue: Issue; full?: boole
         <>
           {full && meta.description && <p>{meta.description}</p>}
           <div className="repo-metrics">
-            <span title="Star">
+            <span title="Star" className={full ? undefined : 'preview-stars'}>
               <Star size={14} />
               {format(meta.stars)}
             </span>

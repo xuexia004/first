@@ -15,7 +15,7 @@ from feed_desktop import ISSUES, ORIGIN, UPDATED, Offline
 class Fixture(Offline):
     def __init__(self, dist):
         super().__init__(dist)
-        self.fail_once = {"/api/trends", "/api/search", "/api/repo-stars"}
+        self.fail_once = {"/api/repositories", "/api/trends", "/api/search", "/api/repo-stars"}
         self.counts = {i["repo"]: n for i, n in zip(ISSUES, (0, 99, 100, 503, 1000, 1001))}
         self.unknown = ISSUES[3]["repo"]
 
@@ -27,6 +27,20 @@ class Fixture(Offline):
         return super().__call__(route)
 
     def api(self, path, params):
+        if path == "/api/repositories":
+            assert params["sort"] == "stars"
+            page = int(params["page"])
+            assert page in (1, 2)
+            if "q" in params:
+                assert params["q"] == "stars:100..999" and "stars" not in params
+                stars = 830
+            else:
+                assert params["stars"] == "10000"
+                stars = 22000
+            items = [{"repo": f"ranking/project-{n + 1}", "language": params.get("language", "Go"),
+                      "stars": stars - n, "forks": 123, "description": "A public repository.", "pushed": UPDATED}
+                     for n in range((page - 1) * 12, page * 12)]
+            return {"items": items, "partial": page == 2, "more": page == 1, "total": 24}
         if path == "/api/trends":
             days, metric = int(params["days"]), params["metric"]
             periods = 24 if days == 1 else days
@@ -50,6 +64,8 @@ class Fixture(Offline):
         if path == "/api/search":
             if params["q"] == "repo:fixture/project-1":
                 issues = ISSUES[:1]
+            elif params["q"] == "repo:ranking/project-1":
+                issues = []
             elif params["q"] == "Trace":
                 issues = ISSUES[:6]
             else:
@@ -75,10 +91,39 @@ def exercise(page, fixture):
     titles = page.locator(".issue .row-body b")
     expect(titles).to_have_count(6)
     assert not any(path == "/api/repo-stars" for path, _ in fixture.calls)
-    button("趋势").click()
+    button("GitHub 热榜").click()
     expect(page.locator(".trend-wait")).to_contain_text("离线模拟服务中断")
     button("重试").click()
     rows = page.locator(".trend-board tbody tr")
+    expect(rows).to_have_count(12)
+    expect(button("Star 总榜")).to_have_attribute("aria-pressed", "true")
+    expect(rows.first.locator(".trend-total")).to_have_text("22,000")
+    expect(rows.first.locator(".trend-forks")).to_have_text("123")
+    expect(rows.first.locator("a")).to_have_attribute("href", "https://github.com/ranking/project-1")
+    fits()
+    button("下一页").click()
+    expect(rows.first.locator(".trend-index")).to_have_text("13")
+    expect(page.locator(".trend-info")).to_contain_text("部分结果")
+    page.get_by_label("热榜语言").select_option("Python")
+    expect(rows.first.locator(".trend-language")).to_have_text("Python")
+    expect(rows.first.locator(".trend-index")).to_have_text("01")
+    page.get_by_label("热榜 Star 范围").select_option("100..999")
+    expect(rows.first.locator(".trend-total")).to_have_text("830")
+    before = len(fixture.calls)
+    page.reload()
+    expect(rows.first.locator(".trend-total")).to_have_text("830")
+    expect(rows.first.locator(".trend-language")).to_have_text("Python")
+    assert not any(path in ("/api/repositories", "/api/repo-stars") for path, _ in fixture.calls[before:])
+    find_top = button("查看 ranking/project-1 的开放 Issue")
+    find_top.click()
+    expect(page.locator(".trend-error")).to_contain_text("离线模拟服务中断")
+    find_top.click()
+    expect(page.locator(".trend-error")).to_contain_text("暂未查到开放的 Issue")
+    expect(rows).to_have_count(12)
+    fixture.fail_once.add("/api/search")
+    button("新建 Issue").click()
+    expect(page.locator(".trend-wait")).to_contain_text("离线模拟服务中断")
+    button("重试").click()
     expect(rows).to_have_count(2)
     expect(button("近一周")).to_have_attribute("aria-pressed", "true")
     multi = page.get_by_role("checkbox", name="至少 5 个账号参与")
@@ -106,14 +151,14 @@ def exercise(page, fixture):
     expect(titles).to_have_text(["Trace sample 1"])
     expect(page.locator(".query-edit")).to_have_text("repo:fixture/project-1")
     fits()
-    button("返回趋势").click()
+    button("返回热榜").click()
     expect(button("新增 Star")).to_have_attribute("aria-pressed", "true")
     expect(button("近一月")).to_have_attribute("aria-pressed", "true")
     expect(rows.first.locator(".trend-total")).to_have_text("3,049")
     find.click()
     page.locator(".issue").first.click()
     button("核实并进入工作区").click()
-    expect(page.locator(".story-summary")).to_contain_text("仓库趋势")
+    expect(page.locator(".story-summary")).to_contain_text("GitHub 热榜")
     button("返回列表").click()
     button("返回推荐").click()
     expect(titles).to_have_count(6)
@@ -145,7 +190,7 @@ def exercise(page, fixture):
     expect(status).to_contain_text("离线模拟服务中断")
     button("重试").click()
     expect(status).to_contain_text("1 个仓库的 Star 数未知")
-    expect(page.locator(".star-value")).to_have_count(2)
+    expect(page.locator(".issue .star-value")).to_have_count(0)
     assert sorted(titles.all_text_contents()) == ["Trace sample 3", "Trace sample 5"]
     fits()
     missing, fixture.unknown = fixture.unknown, None
@@ -155,7 +200,7 @@ def exercise(page, fixture):
     sort = page.get_by_label("排序", exact=True)
     sort.select_option("stars")
     expect(titles).to_have_text(["Trace sample 5", "Trace sample 4", "Trace sample 3"])
-    expect(page.locator(".star-value")).to_have_text(["1,000", "503", "100"])
+    expect(page.locator(".issue .star-value")).to_have_count(0)
     button("清除 Star 条件").click()
     expect(status).to_have_count(0)
     expect(titles).to_have_count(6)

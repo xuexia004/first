@@ -1,41 +1,108 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
 import { api } from './workflow'
 import { languages } from './search'
+import { localKey } from './model'
+import { cachedBatch, saveBatch, type Feed } from './feedCache'
 import type { Issue } from './types'
 
 export type Source = 'home' | 'demo' | 'scan'
-type Feed = { issues: Issue[]; fetchedAt: string; partial: boolean }
 
-export function useDiscovery(enabled: boolean, skills: string[]) {
-  const language = skills.map((s) => languages.find((l) => l.toLowerCase() === s.toLowerCase())).find(Boolean)
+export function useDiscovery(enabled: boolean, skills: string[], reading = false) {
+  const language = skills.map((s) => languages.find((l) => l.toLowerCase() === s.toLowerCase())).find(Boolean) ?? ''
+  const key = localKey('public-feed')
   const [round, request] = useState(0)
-  const [feed, setFeed] = useState<Feed>()
+  const manual = useRef(false)
+  const [snapshot, setSnapshot] = useState<{ language: string; feed: Feed; cached?: boolean }>()
+  const [pending, setPending] = useState<Feed>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const current = snapshot?.language === language ? snapshot : undefined
+  const receive = useEffectEvent((feed: Feed, cached: boolean, explicit: boolean) => {
+    if (cached && current) return
+    // A partial cold start must not replace a complete batch or switch the
+    // focused Issue underneath an active conversation.
+    if (current && feed.refreshing) return
+    if (current && !explicit && reading && JSON.stringify(feed.issues) !== JSON.stringify(current.feed.issues)) {
+      setPending(feed)
+      return
+    }
+    setPending(undefined)
+    setSnapshot({ language, feed, cached })
+  })
+
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()
-    setLoading(true)
+    const { signal } = controller
+    const explicit = manual.current
+    manual.current = false
+    let timer = 0
+    let busy = false
+    let next = 0
+    let received = false
+    setPending(undefined)
     setError('')
-    api<Feed>(
-      'discover' + (language ? '?language=' + encodeURIComponent(language) : ''),
-      undefined,
-      AbortSignal.any([controller.signal, AbortSignal.timeout(22000)]),
-    )
-      .then((data) => {
-        if (controller.signal.aborted) return
+    const schedule = (ms: number, attempt = 0) => {
+      next = Date.now() + ms
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => { if (!document.hidden) void load(attempt) }, ms)
+    }
+    async function load(attempt = 0, forced = false) {
+      if (signal.aborted || busy) return
+      busy = true
+      setLoading(true)
+      const params = new URLSearchParams()
+      if (language) params.set('language', language)
+      if (forced) params.set('refresh', '1')
+      try {
+        const data = await api<Feed>('discover' + (params.size ? '?' + params : ''), undefined,
+          AbortSignal.any([signal, AbortSignal.timeout(22000)]))
+        if (signal.aborted) return
         if (!data.issues?.length) throw Error('本轮未找到可推荐的公开任务。')
-        setFeed(data)
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(e.name === 'TimeoutError' ? 'GitHub 请求超时。' : e.message)
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
-      })
-    return () => controller.abort()
-  }, [language, enabled, round])
-  return { feed, loading, error, refresh: () => request((n) => n + 1) }
+        received = true
+        setError('')
+        const delays = [2000, 3000, 4000]
+        const waiting = data.refreshing && attempt < delays.length
+        receive({ ...data, refreshing: !!waiting }, false, forced)
+        saveBatch(key, language, data)
+        if (waiting) {
+          schedule(delays[attempt], attempt + 1)
+          return
+        }
+      } catch (e: any) {
+        if (signal.aborted) return
+        setError(e.name === 'TimeoutError' ? 'GitHub 请求超时。' : e.message)
+      } finally {
+        busy = false
+        if (!signal.aborted) setLoading(false)
+      }
+      schedule(300000)
+    }
+    function resume() {
+      if (!document.hidden && Date.now() >= next) void load()
+    }
+    // Start both reads in parallel. A slow or blocked storage operation
+    // cannot delay the first response or roll back newer network data.
+    void cachedBatch(key, language).then(batch => {
+      if (batch && !signal.aborted && !received) receive(batch.feed, true, false)
+    })
+    void load(0, explicit)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', resume)
+    }
+  }, [language, enabled, key, round])
+  return {
+    feed: current?.feed, cached: current?.cached, loading, error,
+    pending: !!pending,
+    accept: () => {
+      if (pending) setSnapshot({ language, feed: pending })
+      setPending(undefined)
+    },
+    refresh: () => { manual.current = true; request(n => n + 1) },
+  }
 }
 
 // A seed is fixed for the entire visit. Typing, paging and unrelated renders

@@ -108,9 +108,12 @@ def demo(page, url):
     expect(message).to_be_visible()
     page.goto(url + "/?demo=1")
     open_demo(page, 164)
-    expect(message).to_be_visible()
+    expect(message).to_have_count(0)
     expect(aside.locator(".pi-apply")).to_have_count(0)
     expect(page.locator(".flow-footer")).to_contain_text("0 / 4")
+    aside.get_by_role("button", name="切换到modelcontextprotocol/python-sdk#218").click()
+    expect(message).to_be_visible()
+    expect(page.locator("main .result")).to_have_text("已通过")
 
 
 def api_models(page, url):
@@ -302,6 +305,9 @@ if __name__ == "__main__":
             elif target == url + "/api/agent":
                 from offline_agent import respond
                 respond(route)
+            elif target.startswith(url + "/api/contributing?"):
+                repo = parse_qs(urlsplit(target).query)["repo"][0]
+                route.fulfill(json={"repo": repo, "ref": "a" * 40, "status": "missing", "files": []})
             else:
                 blocked.append(target)
                 route.abort()

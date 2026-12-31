@@ -13,7 +13,7 @@ import {
   FilePenLine,
   GitPullRequest,
   Github,
-  Sparkles,
+  PanelsTopLeft,
   MessagesSquare,
   ScanLine,
   Route,
@@ -67,7 +67,9 @@ import { identity, type Identity } from './session'
 import { useAccountData } from './accountData'
 import { Dashboard, activeDays } from './Dashboard'
 import { RepoSearch } from './RepoSearch'
+import { IssueAI } from './IssueAI'
 import './dashboard.css'
+import './explorer.css'
 
 const showcase = import.meta.env.MODE === 'showcase'
 const Trends = lazy(() => import('./Trends'))
@@ -77,7 +79,7 @@ const AgentPanel = lazy(() => import('./AgentPanel'))
 
 const views = [
   ['discover', Compass, '发现 Issue'],
-  ['trends', TrendingUp, '趋势'],
+  ['trends', TrendingUp, 'GitHub 热榜'],
   ['progress', ListTodo, '进行中'],
   ['saved', Bookmark, '我的收藏'],
   ['drafts', FilePenLine, '草稿箱'],
@@ -177,7 +179,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   const [feedTab, changeFeedTab] = useState<ListState['feedTab']>(start?.feedTab ?? 'all')
   const [view, setView] = useState<View>(listView)
   const [trend, setTrend] = useState<TrendOptions>(() =>
-    start?.trend ?? { days: 7, metric: 'issues', multi: true })
+    start?.trend ?? { days: 7, metric: 'total', multi: true })
   const [tab, setTab] = useState<Status>(() => {
     if (start) return start.tab
     if (mode === 'scan' && last)
@@ -208,7 +210,6 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   const { notes, update: setNotes, failed: noteError, conflict } = sync
   const { skills, failed: skillError } = data
   const status = noteError ? 'error' : sync.cloudStatus
-  const discovery = useDiscovery(mode === 'home' && view !== 'trends', skills)
   const tasks = activeTasks(notes)
   const profile = {
     experience: data.experience,
@@ -234,6 +235,8 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   const discover = view === 'discover'
   const scan = mode === 'scan' ? last : null
   const home = mode === 'home' && discover
+  const discovery = useDiscovery(home && !section && !review && !unresolved, skills,
+    !!(agentOpen || selected || currentPage || opening || order.length))
   const allIssues = home ? (discovery.feed?.issues ?? []) : (scan?.issues ?? demoIssues)
   const sourceIssues = discover
     ? allIssues
@@ -243,7 +246,9 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   const collection = useResolvedLanguages(sourceIssues)
   const repos = Array.from(new Map(collection.map((i) => [i.repo, i])).values())
   const byStars = !!(filters.minStars || filters.maxStars)
-  const needStars = (byStars || sort === 'stars') && !section && !review && !unresolved &&
+  const canSortStars = !home && discover
+  const listSort = !canSortStars && sort === 'stars' ? (home ? 'mixed' : 'rank') : sort
+  const needStars = (byStars || listSort === 'stars') && !section && !review && !unresolved &&
     (discover || view === 'saved' || view === 'drafts')
   const stars = useStarCounts(collection.filter((i) => !i.demo).map((i) => i.repo), needStars)
   function starCount(i: Issue) {
@@ -268,10 +273,10 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   const ranks = new Map(candidates.map((i) => [i, score(i, skills, profile)]))
   const rank = (i: Issue) => ranks.get(i) ?? 0
   const ranked =
-    home && sort === 'mixed'
+    home && listSort === 'mixed'
       ? batchOrder(candidates, rank, batch, issueId)
       : candidates.sort((a, b) =>
-          sort === 'stars'
+          listSort === 'stars'
             ? (starCount(b) ?? -1) - (starCount(a) ?? -1) || rank(b) - rank(a)
             : sort === 'recent'
             ? Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
@@ -421,11 +426,15 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     history.replaceState({ owner, list }, '')
   }
   // Persist list state in the history entry, never in shareable URLs or other users' local storage.
+  const savedFilters = useRef(filters)
   useLayoutEffect(() => {
     if (review || section || unresolved) return
     const save = () => rememberList()
-    if (discover && scan && !history.state?.list?.scanId) save()
-    const timeout = window.setTimeout(save, 160)
+    const immediate = view === 'trends' || savedFilters.current !== filters ||
+      (discover && scan && !history.state?.list?.scanId)
+    savedFilters.current = filters
+    if (immediate) save()
+    const timeout = immediate ? undefined : window.setTimeout(save, 160)
     window.addEventListener('pagehide', save)
     return () => {
       window.clearTimeout(timeout)
@@ -740,9 +749,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
               setAgentOpen((v) => !v)
             }}
           >
-            <span className="pi-orb">
-              <Sparkles size={14} />
-            </span>
+            <IssueAI size={24} />
             Pi 助手
           </button>
           <button className="btn primary scan" onClick={() => { setScanTarget(''); setModal(showcase ? 'tour' : 'scan') }}>
@@ -866,7 +873,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           />
         </Suspense>
       ) : view === 'trends' ? (
-        <Suspense fallback={<main className="wrap waiting-feed" role="status">正在载入趋势…</main>}>
+        <Suspense fallback={<main className="wrap waiting-feed" role="status">正在载入 GitHub 热榜…</main>}>
           <Trends options={trend} change={setTrend}
             open={(result) => showScan({ ...result, repo: '', fromTrends: true })} />
         </Suspense>
@@ -898,7 +905,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           />
         </Suspense>
       ) : (
-        <main className="wrap discover">
+        <main className={'wrap discover explorer' + (home ? ' recommended' : '')}>
           <section className="hero">
             <div className="eyebrow">
               <span />
@@ -916,13 +923,12 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             <div className="stats">
               {home && (
                 <>
-                  <Github size={15} /> <b>{repos.length}</b> 个仓库 · <b>{collection.length}</b> 条公开 Issue
-                  <button className="board-fold" aria-expanded={!folded} onClick={() => fold(!folded)}>
-                    {folded ? '展开看板' : '收起看板'}
-                  </button>
+                  {!!discovery.feed && <span className="repo-total">{repos.length} 个仓库</span>}
                   {discovery.feed && (
                     <span>
-                      {' · '}{timeText(discovery.feed.fetchedAt)} 更新{discovery.feed.partial && ' · 部分结果'}
+                      {discovery.cached || discovery.feed.stale ? '缓存于 ' : '更新于 '}
+                      {timeText(discovery.feed.fetchedAt)}
+                      {discovery.feed.refreshing && !discovery.error ? ' · 正在补全' : discovery.feed.partial && ' · 部分结果'}
                     </span>
                   )}
                   <button
@@ -930,13 +936,14 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                     title="刷新 GitHub 推荐"
                     aria-label="刷新 GitHub 推荐"
                     disabled={discovery.loading}
-                    onClick={() => {
-                      reset()
-                      discovery.refresh()
-                    }}
+                    onClick={discovery.refresh}
                   >
                     <RefreshCw size={15} className={discovery.loading ? 'spinning' : ''} />
                   </button>
+                  {discovery.pending && <button className="text-btn feed-apply" onClick={() => {
+                    go()
+                    discovery.accept()
+                  }}>查看新推荐</button>}
                 </>
               )}
               {discover && mode === 'demo' && (
@@ -982,11 +989,14 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             {discover && !showcase && (
               <div className="feed-actions">
                 {scan?.fromTrends && (
-                  <button className="btn" onClick={() => navigate('trends')}><TrendingUp />返回趋势</button>
+                  <button className="btn" onClick={() => navigate('trends')}><TrendingUp />返回热榜</button>
                 )}
+                {home && <button className="btn board-fold" aria-expanded={!folded} onClick={() => fold(!folded)}>
+                  <PanelsTopLeft />{folded ? '展开看板' : '收起看板'}
+                </button>}
                 <button className="btn browse-repos" onClick={() => setModal('repos')}><Search />搜索仓库</button>
                 {home ? (
-                  <button className="btn" onClick={shuffle} disabled={ranked.length < 2}>
+                  <button className="btn" onClick={shuffle} disabled={ranked.length < 2} title="重排当前推荐，优先显示本页以外的 Issue">
                     <Shuffle />
                     换一批
                   </button>
@@ -1009,9 +1019,11 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           {home && discovery.error && discovery.feed && (
             <p className="feed-notice">本次刷新失败，保留上次结果。{discovery.error}</p>
           )}
+          {home && !discovery.error && discovery.feed?.stale && !discovery.feed.refreshing &&
+            <p className="feed-notice" role="status">部分来源未能更新，暂时显示上次获取的推荐。</p>}
           <div className="toolbar">
             {home ? (
-              <div className="tabs feed-tabs">
+              <div className="tabs feed-tabs" role="group" aria-label="当前推荐中的 Issue，可同时匹配多个标签">
                 {feedTabs.map(([code, label, filter]) => (
                   <button
                     key={code}
@@ -1022,7 +1034,9 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                     }}
                   >
                     {label}
-                    <b>{matches.filter(filter).length}</b>
+                    <b title={code === 'all' ? '当前筛选范围内的 Issue' : '本批匹配标签的 Issue，可与其他分类重叠'}>
+                      {!discovery.feed && discovery.loading ? '–' : matches.filter(filter).length}
+                    </b>
                   </button>
                 ))}
               </div>
@@ -1132,8 +1146,8 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                   go()
                 }}
                 repos={repos}
-                starCount={starCount}
-                sort={sort}
+                canSortStars={canSortStars}
+                sort={listSort}
                 setSort={(s) => {
                   setSort(s)
                   go()
@@ -1143,6 +1157,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
               >
                 <IssueDetail
                   profile={profile}
+                  onRead={home && selectedIndex < 0 ? () => setSelected(issueId(issue)) : undefined}
                   inProgress={!!notes[issueId(issue)]?.work && !notes[issueId(issue)]?.work?.archived}
                   key={issueId(issue)}
                   issue={
@@ -1181,7 +1196,10 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           <AgentPanel
             key={data.sharing ? 'cloud' : 'local'}
             conversation={data.conversation('overview')}
-            archive={focus ? data.conversation(issueId(focus)) : undefined}
+            getConversation={data.conversation}
+            sessionIssues={allIssues}
+            notes={notes}
+            chatKeys={data.chatKeys}
             focus={{
               issue: focus,
               note: focus ? notes[issueId(focus)] : undefined,

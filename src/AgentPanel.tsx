@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
   ArrowUp,
+  BookOpen,
   Check,
   CircleAlert,
   ClipboardList,
@@ -11,7 +12,7 @@ import {
   FlaskConical,
   GitPullRequest,
   LoaderCircle,
-  MessageSquarePlus,
+  Eraser,
   Network,
   Search,
   Settings2,
@@ -26,15 +27,18 @@ import { issueId, localKey, repoName, score, useLocal, type Note } from './model
 import { stages } from './workflow'
 import { scoreParts } from './recommend'
 import type { SearchResult } from './search'
-import { apiPlanner, contributionTools, guidedPlan, type Focus, type Findings } from './tasks'
+import { apiPlanner, contributionTools, guidedPlan, requestEvidence, type Focus, type Findings } from './tasks'
 import { useModelProviders } from './modelProviders'
 import { runPi, type Trace } from './pi'
 
-import type { AccountData, Turn } from './accountData'
+import type { Turn } from './accountData'
+import { IssueAI } from './IssueAI'
+import { MemoryEditor, PiShelf } from './PiShelf'
+import { modelHistory, sessionRef, sharedMemory } from './piSessions'
+import { usePiSessions, type ChatProps } from './usePiSessions'
+import { demoIssues } from './demo'
 
-type Props = {
-  conversation?: ReturnType<AccountData['conversation']>
-  archive?: ReturnType<AccountData['conversation']>
+type Props = ChatProps & {
   focus: Focus
   close: () => void
   open: (i: Issue, change?: Partial<Note>, via?: Note['via']) => Promise<boolean>
@@ -101,40 +105,42 @@ function Steps({ steps }: { steps: Trace[] }) {
     </div>
   )
 }
-// Earlier releases kept one history per Issue. Let the owner read or delete
-// those turns without copying them to the new conversation or any model.
-function ArchivedTurns({ context, archive }: { context: string; archive: Props['archive'] }) {
-  const [old, discard] = useState<Turn[]>(() => {
-    if (archive) return []
-    try {
-      const value = JSON.parse(localStorage.getItem(localKey('pi:' + context)) ?? '[]')
-      return Array.isArray(value) ? value.filter(t => typeof t?.q === 'string' && typeof t.answer === 'string') : []
-    } catch { return [] }
-  })
-  const history = archive?.turns ?? old
-  if (!history.length) return null
-  return <details className="pi-archive">
-    <summary>此 Issue 的历史对话（{history.length}）</summary>
-    {history.map((t, i) => <div key={i}><p className="pi-user">{t.q}</p><p className="pi-answer">{t.answer}</p></div>)}
-    <button className="text-btn" onClick={() => {
-      if (archive) archive.setTurns([])
-      else {
-        try { localStorage.removeItem(localKey('pi:' + context)) } catch { return }
-        discard([])
-      }
-    }}>清除此 Issue 的历史对话</button>
-  </details>
+type SessionRun = {
+  busy?: string
+  trace?: Trace[]
+  result?: { data: Findings; base: string; context: string }
 }
 
-export default function AgentPanel({ conversation, archive, focus, open, close, showResults, onSearch, preferences }: Props) {
+export default function AgentPanel(props: Props) {
+  const { conversation, focus: page, open, close, showResults, onSearch, preferences } = props
+  const selected = page.issue ? issueId(page.issue) : 'overview'
+  const [override, setOverride] = useState<string>()
+  const context = override ?? selected
+  const readOnly = !!override && override !== 'overview'
+  const focus = override ? { ...page, issue: undefined, note: undefined, workspace: false } : page
   const { issue, skills, note } = focus
-  const context = issue ? issueId(issue) : 'overview'
-  const [local, setLocal, storageError] = useLocal<Turn[]>('pi:overview', [])
-  const turns = conversation?.turns ?? local
-  const setTurns = conversation?.setTurns ?? setLocal
-  const [result, setCurrent] = useState<{ data: Findings; base: string; context: string }>()
-  const current = result?.context === context ? result : undefined
-  const draftKey = localKey('pi-input:' + (focus.workspace ? context : 'overview'))
+  const sessions = usePiSessions(props, page.issue, props.sessionIssues, context)
+  const { turns, setTurns, storageError, memory } = sessions
+  const [editing, setEditing] = useState(false)
+  const [switching, setSwitching] = useState(false)
+  const lookup = useRef<AbortController | null>(null)
+  useLayoutEffect(() => {
+    lookup.current?.abort()
+    setSwitching(false)
+    setOverride(undefined)
+  }, [selected, page.workspace])
+  const runs = useRef(new Map<string, AbortController>())
+  const [activity, setActivity] = useState<Record<string, SessionRun>>({})
+  const { busy = '', trace, result: current } = activity[context] ?? {}
+  // Capture this render's key: responses may finish while a different Issue
+  // occupies the workspace. Only the originating chat receives its preview.
+  function updateRun(change: Partial<SessionRun>) {
+    setActivity(prev => ({ ...prev, [context]: { ...prev[context], ...change } }))
+  }
+  const setCurrent = (result: SessionRun['result']) => updateRun({ result })
+  const setTrace = (trace: Trace[]) => updateRun({ trace })
+  // A discovery prompt can follow list selection until the user starts a chat.
+  const draftKey = localKey('pi-input:' + (focus.workspace || turns.length || busy ? context : 'overview'))
   const [message, displayMessage] = useState('')
   useLayoutEffect(() => {
     try { displayMessage(sessionStorage.getItem(draftKey) ?? '') } catch { displayMessage('') }
@@ -148,8 +154,6 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
   }
   const [applying, setApplying] = useState(false)
   const [applyError, setApplyError] = useState(false)
-  const [busy, setBusy] = useState('')
-  const [trace, setTrace] = useState<Trace[]>([])
   const { options, error: modelError, loading: loadingModels } = useModelProviders(!showcase)
   const [preferred, setProvider] = useLocal<string>('pi-provider', '')
   const provider = preferred || options[0]?.[0] || 'guided'
@@ -162,14 +166,15 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
   const model = options.find(([id]) => id === provider)?.[1]
   const [confirm, setConfirm] = useState(false)
   const [wide, setWide] = useState(false)
-  const controller = useRef<AbortController | null>(null)
+  const memoryTarget = model ? JSON.stringify([provider, model]) : ''
+  const attached = issue && model ? sharedMemory(memory, memoryTarget) : undefined
   const scroll = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const dismiss = useRef<HTMLButtonElement>(null)
   const [viewport] = useState(() => window.matchMedia('(max-width: 1009px)'))
   const [compact, setCompact] = useState(viewport.matches)
-  const choices = !model ? suggestions(focus) : []
+  const choices = !model && !readOnly ? suggestions(focus) : []
   useEffect(() => {
     const resize = () => setCompact(viewport.matches)
     viewport.addEventListener('change', resize)
@@ -201,9 +206,10 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
       })
     }
   }, [compact])
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
-      controller.current?.abort()
+      lookup.current?.abort()
+      for (const ctrl of runs.current.values()) ctrl.abort()
     }
   }, [])
   useEffect(() => {
@@ -218,19 +224,47 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
     if (!el) return
     const last = el.querySelectorAll<HTMLElement>('.pi-turn')[turns.length - 1]
     el.scrollTop = busy || confirm || !last ? el.scrollHeight : Math.max(0, last.offsetTop - 15)
-  }, [turns.length, busy, trace, confirm, compact])
-  useEffect(() => {
-    setCurrent(undefined)
+  }, [context, turns.length, busy, trace, confirm, compact])
+  useLayoutEffect(() => {
     setConfirm(false)
     setApplyError(false)
     setWide(false)
+    setEditing(false)
+    setGraphProvider(undefined)
   }, [context])
+  async function switchSession(id: string) {
+    if (switching || applying) return
+    if (id === 'overview' || id === selected && page.workspace) {
+      setOverride(id === 'overview' ? id : undefined)
+      return
+    }
+    const ref = sessionRef(id)
+    if (!ref) return
+    const ctrl = new AbortController()
+    lookup.current = ctrl
+    setSwitching(true)
+    try {
+      const item = [...sessions.items, ...sessions.candidates].find(i => i.id === id)
+      const target = item?.issue ?? (ref.demo ? demoIssues.find(i => issueId(i) === id)
+        : await requestEvidence(ref, AbortSignal.any([ctrl.signal, AbortSignal.timeout(20000)])))
+      if (ctrl.signal.aborted) return
+      if (target && issueId(target) === id && await open(target)) {
+        setOverride(undefined)
+        sessions.remember(target)
+      } else setOverride(id)
+    } catch {
+      if (!ctrl.signal.aborted) setOverride(id)
+    } finally {
+      if (!ctrl.signal.aborted) setSwitching(false)
+    }
+  }
   function finish(turn: Turn) {
     setTurns((prev) => [...prev.slice(-9), turn])
   }
   async function send(q: string, quick = false) {
     const text = q.trim()
-    if (!text || busy || applying) return
+    if (!text || busy || applying || readOnly || switching || runs.current.has(context)) return
+    if (issue) sessions.remember(issue)
     if (!quick) setMessage('')
     setApplyError(false)
     setCurrent(undefined)
@@ -248,9 +282,8 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
       return
     }
     const ctrl = new AbortController()
-    controller.current = ctrl
-    setBusy(text)
-    setTrace([])
+    runs.current.set(context, ctrl)
+    updateRun({ busy: text, trace: [] })
     const data: Findings = {}
     let steps: Trace[] = []
     let incomplete = false
@@ -261,10 +294,10 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
         const graph = await investigateGraph({
           issue, work: note?.work ?? {}, signal: ctrl.signal,
           clue: text.replace(/深度调查源码|深度调查|调查报告|调用链|调用关系|代码图谱|codegraph/gi, '').trim(),
-          advisor: conversational ? { name: model, choose: apiPlanner(focus, provider) } : undefined,
+          advisor: conversational ? { name: model, choose: apiPlanner(focus, provider, attached) } : undefined,
           onProgress: (progress) => {
             steps = progress.map(({ label, state }) => ({ label, state }))
-            setTrace(steps)
+            if (!ctrl.signal.aborted) setTrace(steps)
           },
         })
         if (ctrl.signal.aborted) return
@@ -284,12 +317,7 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
         tools: contributionTools(focus, text, data, conversational ? provider : undefined),
         plan,
         signal: ctrl.signal,
-        history: turns
-          .filter((t) => !t.error && (t.context ?? 'overview') === context && t.mode === mode)
-          .flatMap((t) => [
-            { role: 'user' as const, content: t.q },
-            { role: 'assistant' as const, content: t.answer.slice(0, 2600) },
-          ]),
+        history: modelHistory(turns, context, mode),
         decide: conversational
           ? async (history, tools, signal) => {
               const picked = data.ranked?.map((i) => [
@@ -308,7 +336,7 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
                     },
                   ]
                 : history
-              return apiPlanner(focus, provider)(recent, tools, signal)
+              return apiPlanner(focus, provider, attached)(recent, tools, signal)
             }
           : undefined,
         onIncomplete: () => { incomplete = true },
@@ -338,19 +366,17 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
         })
     } finally {
       if (!ctrl.signal.aborted) {
-        setBusy('')
-        controller.current = null
+        updateRun({ busy: undefined })
+        runs.current.delete(context)
       }
     }
   }
   function stop() {
-    controller.current?.abort()
-    controller.current = null
-    setBusy('')
-    setTrace([])
-    setCurrent(undefined)
+    runs.current.get(context)?.abort()
+    runs.current.delete(context)
+    updateRun({ busy: undefined, trace: [], result: undefined })
   }
-  const { preview, ranked, next, search, source } = current?.data ?? {}
+  const { preview, ranked, next, search, source } = readOnly ? {} : current?.data ?? {}
   const target = current?.data.issue
   const stale = !!current && (!!preview || next !== undefined) && current.base !== fingerprint(focus, preview)
   const nextPR = preview?.change.work?.pr
@@ -367,7 +393,7 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
         (previousPR.body !== undefined && previousPR.body !== nextPR.body)
       )))
   async function apply() {
-    if (!target || !preview || stale || applying) return
+    if (!target || !preview || stale || applying || readOnly || switching) return
     if (overwrite && !confirm) {
       setConfirm(true)
       return
@@ -407,16 +433,18 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
     </div>
   )
   const content = (
-    <>
+    <div className="pi-layout">
+      <PiShelf context={context} items={sessions.items} candidates={sessions.candidates}
+        waiting={new Set(runs.current.keys())} disabled={applying || switching}
+        hide={sessions.hide} select={id => void switchSession(id)} />
+      <div className="pi-chat">
       <div className="pi-head">
-        <span className="pi-orb">
-          <Sparkles size={16} />
-        </span>
+        <IssueAI size={23} className="pi-logo" />
         <h2>Pi 助手</h2>
         {conversation && <small className="pi-shared">已开启同步</small>}
         <button
           className="icon"
-          disabled={!!busy || applying}
+          disabled={!!busy || applying || !turns.length}
           title="清空当前对话"
           aria-label="清空当前对话"
           onClick={() => {
@@ -425,7 +453,7 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
             setMessage('')
           }}
         >
-          <MessageSquarePlus />
+          <Eraser />
         </button>
         <button ref={dismiss} className="icon" title="关闭助手" aria-label="关闭助手" onClick={close}>
           <X />
@@ -433,23 +461,29 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
       </div>
       <div className="pi-context">
         <i />{' '}
-        {search ? (
+        {issue ? (
           <>
-            <b>GitHub 搜索</b> · 公开 Issue
+            <b title={issue.repo}>{issue.repo}</b>#{issue.number}
           </>
-        ) : issue ? (
-          <>
-            <b title={issue.repo}>{repoName(issue)}</b>#{issue.number}
-            {issue.demo ? ' · 演示' : ''}
-          </>
-        ) : (
-          '发现 Issue'
-        )}
-        {!search && focus.workspace && <span>{stages[note?.work?.step ?? 0]}</span>}
+        ) : <b>{readOnly ? context.replace(/^demo:/, '') : '概览对话'}</b>}
+        {issue && <button className="pi-recall" aria-label="编辑此 Issue 记忆" aria-expanded={editing}
+          onClick={() => setEditing(!editing)} title={memory.text ? '查看和编辑此 Issue 的记忆' : '记录此 Issue 的记忆'}>
+          <BookOpen size={14} /> {attached ? '附带记忆' : memory.text ? '已记忆' : '记忆'}
+        </button>}
       </div>
+      {issue && <div className="pi-topic">
+        <span>{issue.demo ? '演示 · ' : ''}{focus.workspace ? stages[note?.work?.step ?? 0] : '浏览中'}</span>
+        <b title={issue.title}>{issue.title}</b>
+      </div>}
+      {editing && issue && <MemoryEditor key={context + memoryTarget} initial={memory} model={model} provider={memoryTarget}
+        close={() => setEditing(false)} save={value => { sessions.saveMemory(value); setEditing(false) }} />}
+      {switching && <div role="status" className="pi-status">正在打开 Issue…</div>}
+      {readOnly && <div role="status" className="pi-status">暂时无法核实 Issue。{turns.length ? '当前仅可查看历史。' : ''}
+        <button className="text-btn" disabled={switching} onClick={() => void switchSession(context)}>重试</button>
+        <button className="text-btn" disabled={switching} onClick={() => setOverride(undefined)}>返回</button>
+      </div>}
       <div className="pi-content" ref={scroll} aria-live="polite">
-        {issue && <ArchivedTurns key={context} context={context} archive={archive} />}
-        {!model && !turns.length && !busy ? (
+        {!model && !turns.length && !busy && !readOnly ? (
           <div className="pi-intro">
             <h3>快捷操作</h3>
             {actions(false)}
@@ -462,15 +496,13 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
         ) : (
           turns.map((t, j) => (
             <div className="pi-turn" key={j}>
-              {t.context && t.context !== 'overview' && turns[j - 1]?.context !== t.context &&
-                <div className="pi-origin">{t.context.replace(/^demo:/, '')}</div>}
               <div className="pi-user">{t.q}</div>
               <div className="pi-by">
-                <Sparkles size={15} /> Pi <span>{t.mode}</span>
+                <IssueAI size={16} /> Pi <span>{t.mode}</span>
               </div>
               <Steps steps={t.trace} />
               <div className={'pi-answer' + (t.error ? ' pi-fail' : '')}>{t.answer}</div>
-              {t.error && (
+              {t.error && !readOnly && (
                 <button
                   className="text-btn"
                   disabled={!!busy || applying}
@@ -486,9 +518,9 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
         {busy && (
           <div className="pi-pending">
             <div className="pi-user">{busy}</div>
-            <Steps steps={trace} />
+            <Steps steps={trace ?? []} />
             <LoaderCircle className="pi-spin" size={16} />
-            {trace.some((step) => step.state === 'running') || !model
+            {trace?.some((step) => step.state === 'running') || !model
               ? '正在处理…'
               : '等待 ' + model.split(' · ')[0] + ' 响应…'}
           </div>
@@ -565,9 +597,9 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
             </button>
           )
         )}
-        {storageError && <p className="pi-note">本地存储已满，当前对话可能在刷新后丢失。</p>}
+        {storageError && <p role="alert" className="pi-note">无法保存到本机，会话或记忆可能在刷新后丢失。</p>}
       </div>
-      <div className="pi-base">
+      {!readOnly && <div className="pi-base">
         {!model && !!turns.length && actions(true)}
         {model && isGraphRequest(message) && (
           <label className="pi-note">
@@ -628,8 +660,9 @@ export default function AgentPanel({ conversation, archive, focus, open, close, 
             )}
           </div>
         </form>
+      </div>}
       </div>
-    </>
+    </div>
   )
   return compact ? (
     <dialog ref={dialog} className="pi-shell" aria-label="Pi 助手" onCancel={close}>
