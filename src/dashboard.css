@@ -12,7 +12,7 @@
 }
 .board-row {
   display: grid;
-  grid-template-columns: minmax(285px, .95fr) repeat(2, minmax(0, 1.1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   padding: 16px 0;
   background: #fff;
   border: 1px solid var(--line);
@@ -36,10 +36,11 @@
 .board-head h2 svg {width: 17px; color: var(--accent)}
 .board-head .text-btn {font-size: 12px; gap: 1px; color: var(--muted)}
 .board-head .text-btn:hover {color: var(--accent)}
-.pulse-switch {gap: 12px}
-.pulse-switch button {padding: 2px 0; color: var(--muted); font-size: 13px}
-.pulse-switch button[aria-pressed=true] {color: var(--ink); font-size: 15px}
-.pulse-switch button[aria-pressed=true]::after {content: ''; display: block; height: 2px; background: var(--accent)}
+.pulse.personal-pulse i[data-level="1"] {background: #c5e7d8}
+.pulse.personal-pulse i[data-level="2"] {background: #79c4a9}
+.pulse.personal-pulse i[data-level="3"] {background: #31896e}
+.pulse.personal-pulse i[data-level="4"] {background: #185840}
+.personal-pulse .board-head h2 svg {color: #267259}
 .levels {gap: 3px; font-size: 11px; color: var(--muted)}
 .pulse i {display: block; border-radius: 2px; background: #f2ede6}
 .levels i {width: 8px; height: 8px}
@@ -103,7 +104,7 @@ dialog:has(.repo-browser), dialog:has(.news-browser) {width: min(780px, 94vw)}
 .repo-hits .btn, .repo-hits .text-btn {font-size: 13px}
 .repo-hits .btn {height: 34px; padding: 0 12px}
 @container (max-width: 990px) {
-  .board-row {grid-template-columns: 29% repeat(2,minmax(0,1fr))}
+  .board-row {grid-template-columns: repeat(2,minmax(0,1fr))}
   .levels {display:none}
   .heat-cells {gap: 2px; grid-template-rows: repeat(7, 11px)}
   .heat-caption span:last-child {display: none}

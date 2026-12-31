@@ -17,7 +17,8 @@ import assistant_local
 import github_search
 import lab
 import server
-from backend import codegraph, contributing, discovery, stars, trends
+from backend import checklist, codegraph, discovery, stars, trends
+from backend.guide_cache import GuideCache
 from backend.bulletins import Bulletins
 from backend.accounts import install_accounts
 from backend.guard import PublicGZip, SiteFiles, install_guard
@@ -94,6 +95,7 @@ async def payload(request, path):
         "/api/codex/result": {"id"},
         "/api/graph": {"repo", "ref", "action", "terms", "id"},
         "/api/agent": {"messages", "context", "tools", "provider"},
+        "/api/contribution-checklist": {"repo", "ref", "provider"},
         "/api/pr-draft": {"mode", "title", "summary", "path", "body", "provider", "verification"},
         "/api/assistant": {"title", "description", "path", "original", "provider"},
         "/api/lab": ({"action", "title", "number"} if data.get("action") == "example"
@@ -116,6 +118,7 @@ def create_app(local_dir=None):
     app = FastAPI(lifespan=lifespan, docs_url=None, openapi_url=None, redoc_url=None)
     install_accounts(app, local_dir)
     feeds = Bulletins(local_dir)
+    guides = GuideCache(local_dir)
 
     @app.get("/api/news")
     def news(topic: str):
@@ -159,10 +162,12 @@ def create_app(local_dir=None):
     @app.post("/api/lab")
     @app.post("/api/agent")
     @app.post("/api/pr-draft")
+    @app.post("/api/contribution-checklist")
     @app.post("/api/assistant")
     async def execute(request: Request):
         path = request.scope["route"].path
         action = {"/api/agent": assistant_local.chat, "/api/assistant": assistant_local.propose,
+                  "/api/contribution-checklist": lambda data: checklist.analyze(data, guides.read),
                   "/api/pr-draft": assistant_local.pr_draft,
                   "/api/lab": lab.run_lab, "/api/graph": codegraph.graph}[path]
         with capacity(server.POST_SLOTS[path]):
@@ -188,7 +193,7 @@ def create_app(local_dir=None):
         path = request.scope["route"].path
         action, required, optional = {
             "/api/discover": (discovery.discover, set(), {"language", "refresh"}),
-            "/api/contributing": (contributing.read, {"repo"}, {"ref", "refresh"}),
+            "/api/contributing": (guides.read, {"repo"}, {"ref", "refresh"}),
             "/api/trends": (trends.trends, set(), {"days", "metric"}),
             "/api/repo-stars": (stars.repo_stars, {"repos"}, set()),
             "/api/star-repos": (stars.search_repos, set(), {"minStars", "maxStars", "language"}),

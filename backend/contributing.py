@@ -5,7 +5,7 @@ from functools import lru_cache
 from math import ceil
 from pathlib import PurePosixPath
 from threading import Lock
-from time import monotonic
+from time import monotonic, time
 
 import investigation
 from backend.discovery import repository
@@ -116,7 +116,7 @@ def _load(repo, requested):
     status = "ready" if files else "missing"
     if problems:
         status = "partial" if files else "unavailable"
-    result = {"repo": repo, "ref": ref, "status": status, "files": files}
+    result = {"repo": repo, "ref": ref, "status": status, "files": files, "fetchedAt": time()}
     if problems:
         result["reason"] = problems[0]
     if problems and client.retry_after:

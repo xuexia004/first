@@ -43,13 +43,13 @@ class CheckPulls(unittest.TestCase):
     def test_rundelta_3_has_explicit_reference_but_no_timeline_link(self):
         # Minimal fields from the release audit. Only #10 says "Closes #3".
         pr13 = pull(13, "<!-- Describe the problem -->", "Document a reproducible --fail-on-change example")
-        data = self.check(([pr13, pull()], False), ([{"event": "labeled"}] * 2, False))
+        data = self.check(([{"event": "labeled"}] * 2, False), ([pr13, pull()], False))
         self.assertEqual(data["prCheck"], {"timeline": "complete", "open": "complete"})
         self.assertEqual([(p["number"], p["reference"]) for p in data["prs"]], [(10, "Closes #3")])
         self.assertEqual([p["number"] for p in data["possiblePrs"]], [13])
         self.assertNotIn("body", data["prs"][0])
-        self.assertIn("/pulls?state=open&", self.get.call_args_list[2].args[0])
-        self.assertIn("/issues/3/timeline?", self.get.call_args_list[3].args[0])
+        self.assertIn("/issues/3/timeline?", self.get.call_args_list[2].args[0])
+        self.assertIn("/pulls?state=open&", self.get.call_args_list[3].args[0])
 
     def test_qualified_references_titles_and_cross_source_deduplication(self):
         rows = [
@@ -57,9 +57,9 @@ class CheckPulls(unittest.TestCase):
             pull(11, f"Fixes https://github.com/{REPO}/issues/3#issuecomment-6"),
             pull(12, None, "Changes (#3)"),
         ]
-        result = self.check(([rows[0]], True), (rows[1:], False), ([timeline_pr()], False))
+        result = self.check(([timeline_pr()], False), ([rows[0]], True), (rows[1:], False))
         self.assertEqual(sorted(pr["number"] for pr in result["prs"]), [10, 11, 12])
-        self.assertIn("&page=2", self.get.call_args_list[3].args[0])
+        self.assertIn("&page=2", self.get.call_args_list[4].args[0])
         self.assertEqual(result["possiblePrs"], [])
 
     def test_different_numbers_repos_code_and_placeholders_do_not_link(self):
@@ -69,7 +69,7 @@ class CheckPulls(unittest.TestCase):
             "<!-- Closes #3 -->", "`Closes #3`", "```txt\nFixes #3\n```", "> Fix #3",
         ]
         rows = [pull(i, text, "Other task") for i, text in enumerate(snippets, 10)]
-        row = self.check((rows, False), ([], False))
+        row = self.check(([], False), (rows, False))
         self.assertEqual((row["prs"], row["possiblePrs"]), ([], []))
 
     def test_limits_and_untrusted_rows_never_mean_absence(self):
@@ -80,7 +80,7 @@ class CheckPulls(unittest.TestCase):
             ([([], True), ([], True)], "limited"),
         ]:
             with self.subTest(status=status):
-                row = self.check(*pages, ([], False))
+                row = self.check(([], False), *pages)
                 self.assertEqual(row["prCheck"], {"open": status, "timeline": "complete"})
                 self.assertIsNone(row["prs"])
                 self.assertEqual(row["discussion"], [])
@@ -88,10 +88,10 @@ class CheckPulls(unittest.TestCase):
     def test_either_source_can_fail_without_erasing_a_confirmed_match(self):
         failed = server.ScanError(504, "timeout")
         for pages in [
-            [failed, ([timeline_pr()], False)],
-            [([pull()], True), failed, ([], False)],
-            [([pull()], False), failed],
-            [([], False), ([timeline_pr()], True), ([], True)],
+            [([timeline_pr()], False), failed],
+            [([], False), ([pull()], True), failed],
+            [failed, ([pull()], False)],
+            [([timeline_pr()], True), ([], True), ([], False)],
         ]:
             with self.subTest(pages=pages):
                 row = self.check(*pages)

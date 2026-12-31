@@ -26,6 +26,17 @@ class AssistantTests(unittest.TestCase):
         body = json.dumps({"choices": [{"message": message, "finish_reason": "stop"}]})
         self.response.read.return_value = body.encode()
 
+    def test_deepseek_checklist_extraction_does_not_affect_other_calls(self):
+        with patch.dict(os.environ, DEEPSEEK_API_KEY="test-key"):
+            self.reply()
+            for extraction in [True, False]:
+                assistant._completion({"provider": "deepseek"}, [], {}, extract=extraction)
+                request = json.loads(self.connection.request.call_args.kwargs["body"])
+                self.assertEqual(request.get("thinking"), {"type": "disabled"} if extraction else None)
+            self.response.read.return_value = b'{"choices":[{"finish_reason":"length"}]}'
+            with self.assertRaisesRegex(ValueError, "长度上限"):
+                assistant._completion({"provider": "deepseek"}, [], {})
+
     def test_unique_edit_and_gemini_endpoint(self):
         self.reply()
         result = assistant.propose(self.issue | {"url": "https://example.invalid", "model": "other"})

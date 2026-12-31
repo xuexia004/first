@@ -4,12 +4,14 @@ import { Diff, Panel, useJob } from './Steps'
 import { api, modifiedFiles, resetRun, saveFile, type StepProps } from './workflow'
 import { acceptCodex, makeTask, taskContext, type Leads } from './codexTask'
 import { loadGuidelines } from './ContributionGuide'
+import { checklistPrefix, readProgress, type Analysis } from './ChecklistPanel'
 import { codexPatchStats, parseCodexResult, type CodexResult } from './codexResult'
 
 const basic = '复现原问题，覆盖正常路径和边界条件。补充回归测试，确认保留现有默认行为。'
 const labels = { passed: '通过', failed: '失败', skipped: '未运行' }
 
-export function CodexPanel({ issue, work, update, verified, stale, toast, go, localCodex }: StepProps & {
+export function CodexPanel({ issue, work, update, verified, stale, toast, go, localCodex, analysis }: StepProps & {
+  analysis?: Analysis
   verified: boolean
   localCodex?: boolean
 }) {
@@ -27,13 +29,16 @@ export function CodexPanel({ issue, work, update, verified, stale, toast, go, lo
   const inUse = !!(work.check?.patch || modifiedFiles(work).length || work.before || work.after || work.command)
   const local = localCodex && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
   async function pack() {
+    const prefix = checklistPrefix(issue.repo, issue.number)
     const query = new URLSearchParams({ repo: issue.repo, number: String(issue.number) })
     const [tree, related] = await Promise.all([
-      taskContext(issue.repo, issue.number, work.ref || '', api),
+      taskContext(issue.repo, issue.number, work.ref || analysis?.list?.ref || '', api),
       api<Leads>('related-prs?' + query, undefined, AbortSignal.timeout(13000)).catch(() => undefined),
     ])
     const policy = await loadGuidelines(issue.repo, tree.ref).catch(() => undefined)
-    return makeTask(issue, work, tree, goal, related, policy)
+    // The guide panel can still be loading after a reload. Recheck the pinned key here.
+    const list = analysis?.list ?? readProgress(prefix + tree.ref).list
+    return makeTask(issue, work, tree, goal, related, policy, list)
   }
   if (!c) return <section className="card codex-launch">
     <div className="codex-actions">
@@ -48,7 +53,7 @@ export function CodexPanel({ issue, work, update, verified, stale, toast, go, lo
         <textarea maxLength={4000} disabled={busy} value={goal} onChange={e => setGoal(e.target.value)} />
       </label>
       <div className="codex-actions">
-        <button className="btn primary" disabled={locked || inUse || busy || !goal.trim()}
+        <button className="btn primary" disabled={locked || inUse || busy || !goal.trim() || analysis?.running}
           onClick={() => run('固定提交并查找相关 PR', pack, task => {
             update({ codex: { task, updatedAt: issue.updatedAt } })
             window.scrollTo(0, 0)
@@ -56,6 +61,9 @@ export function CodexPanel({ issue, work, update, verified, stale, toast, go, lo
         <span>{locked ? '请先完成证据核对，已关联 PR 的任务无法重新打包。'
           : inUse ? '此任务已有编辑或验证记录，请保留当前工作并继续网页流程。' : '打包后可先审阅任务，再决定是否启动。'}</span>
       </div>
+      <p className="ref">{analysis?.running ? '正在分析贡献要求，完成后可打包。' : analysis?.list
+        ? `将附上 ${analysis.list.items.length} 项中文贡献要求和原文位置，不含勾选记录。`
+        : '展开上方「贡献要求」可用 AI 提炼中文清单。直接打包将附可用的原文位置和关键词提示。'}</p>
       {status}
     </>}
   </section>
@@ -93,6 +101,8 @@ export function CodexPanel({ issue, work, update, verified, stale, toast, go, lo
         <p className="explain">{report ? c.previousSummary : work.summary}</p>
       </details>}
       <p className="ref">{task.context.paths.length} 条候选路径{task.context.truncated && '（部分）'} · {task.context.guide || '请在检出中查找贡献指南'}</p>
+      {task.contribution?.checklist && <p className="ref">已附 {task.contribution.checklist.items.length} 项中文贡献要求 · {task.contribution.checklist.model}
+        {task.contribution.checklist.partial && ' · 清单可能不完整，请逐份核对原文'}</p>}
       {task.contribution && <p className="ref">{task.contribution.status === 'ready'
         ? `已附 ${task.contribution.files.length} 份贡献文件的路径与 ${task.contribution.checks.length} 项核对提示`
         : '贡献要求尚未完整核实，请在检出中检查指南与 PR 模板。'}</p>}

@@ -12,18 +12,22 @@ type Repo = {
 type Result = { items: Repo[]; total: number; more: boolean; partial: boolean }
 const initial = { q: '', language: '', topic: '', stars: '0', sort: 'best' }
 
-export function RepoSearch({ close, scan, onResult }: {
+export function RepoSearch({ close, scan, onResult, initialQuery = '' }: {
+  initialQuery?: string
   close: () => void; scan: (name: string) => void; onResult: (result: SearchResult) => void
 }) {
   const [last, remember] = useLocal('repo-query', initial)
-  const [params, set] = useState(last)
+  const [params, set] = useState(initialQuery ? { ...initial, q: initialQuery } : last)
   const [result, display] = useState<Result>()
   const [page, setPage] = useState(1)
   const [error, fail] = useState('')
   const [busy, pending] = useState('')
   const ctrl = useRef<AbortController | null>(null)
   const list = useRef<HTMLDivElement>(null)
-  useEffect(() => () => ctrl.current?.abort(), [])
+  useEffect(() => {
+    if (initialQuery) void load(1)
+    return () => ctrl.current?.abort()
+  }, [])
   function update(change: Partial<typeof params>) {
     set(prev => ({ ...prev, ...change }))
     display(undefined)

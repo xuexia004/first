@@ -46,6 +46,7 @@ export function assignees(i: Issue) {
 export function pullRequests(i: Issue) {
   switch (prStatus(i)) {
     case 'linked': return `发现 ${i.prs?.length} 个关联 PR`
+    case 'external': return `${i.prs?.length} 个跨仓库引用，待核实`
     case 'pending': return '待核实'
     case 'unknown': return '未能核实'
     case 'similar': return '有相似标题，待核实'

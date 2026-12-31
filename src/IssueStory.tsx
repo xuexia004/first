@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { dateText, timeText, type EventRow, type Thread } from './discovery'
 import { problemBrief } from './brief'
+import { externalRepo } from './recommend'
 import type { Issue } from './types'
 import { origins } from './Progress'
 import { api, type StatusListener, type Work } from './workflow'
@@ -312,13 +313,13 @@ export function IssueStory({
         <section id="related" className="card related-work">
           <header>
             <GitPullRequest />
-            <h2>已有工作</h2>
+            <h2>相关 PR</h2>
           </header>
           {linked.map((pr) => (
             <a key={pr.url || pr.number} href={pr.url || undefined} target="_blank" rel="noreferrer">
               <b>#{pr.number}</b>
               <span>
-                {pr.title}
+                {externalRepo(issue, pr) && externalRepo(issue, pr) + ' · '}{pr.title}
                 <small>{issue.prs?.includes(pr) ? pr.reference || '已关联' : '仅标题相似，待核实'}</small>
               </span>
               <em>{pr.state}</em>

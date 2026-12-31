@@ -29,6 +29,7 @@ SCAN_SLOT = threading.BoundedSemaphore(1)
 READ_SLOTS = threading.BoundedSemaphore(4)
 MODEL_SLOT = threading.BoundedSemaphore(1)
 POST_SLOTS = {"/api/graph": threading.BoundedSemaphore(2), "/api/lab": threading.BoundedSemaphore(1),
+              "/api/contribution-checklist": MODEL_SLOT,
               "/api/assistant": MODEL_SLOT, "/api/agent": MODEL_SLOT, "/api/pr-draft": MODEL_SLOT}
 BODY_LIMIT = 300 * 1024
 ISSUE_LIMIT = 15
@@ -149,10 +150,12 @@ class GitHub:
 
 def read_evidence(client, issue, snapshot=None):
     """Combine explicit timeline evidence with references in this repository's open PRs."""
+    prs = {}
+    # Read the actual discussion before a large repository's open PR pages
+    # can exhaust the request deadline. Batch scans already have a snapshot.
+    timeline = read_timeline(client, issue, prs)
     if snapshot is None:
         snapshot = open_pulls(client, issue["repo"], [issue])
-    prs = {}
-    timeline = read_timeline(client, issue, prs)
     cross_check(issue, prs, timeline, snapshot)
 
 
@@ -389,6 +392,9 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "/api/agent":
                 from assistant_local import chat
                 result = chat(payload)
+            elif route == "/api/contribution-checklist":
+                from backend.checklist import analyze
+                result = analyze(payload)
             elif route == "/api/pr-draft":
                 from assistant_local import pr_draft
                 result = pr_draft(payload)
@@ -419,7 +425,7 @@ class Handler(BaseHTTPRequestHandler):
         if request.path == "/api/session":
             self.send_json(200, {"configured": False, "user": None})
             return
-        if request.path in ("/api/graph", "/api/lab", "/api/agent", "/api/pr-draft"):
+        if request.path in ("/api/graph", "/api/lab", "/api/agent", "/api/pr-draft", "/api/contribution-checklist"):
             self.send_json(405, {"error": "仅支持 POST 请求。"})
             return
         if request.path == "/api/assistant":

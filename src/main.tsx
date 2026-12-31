@@ -65,7 +65,8 @@ import './mobile.css'
 import './stars.css'
 import { identity, type Identity } from './session'
 import { useAccountData } from './accountData'
-import { Dashboard, activeDays } from './Dashboard'
+import { Dashboard, NewsDesk, activeDays } from './Dashboard'
+import { DiscoverCover } from './DiscoverCover'
 import { RepoSearch } from './RepoSearch'
 import { IssueAI } from './IssueAI'
 import './dashboard.css'
@@ -187,6 +188,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     return 'investigate'
   })
   const [query, setQuery] = useState(start?.query ?? '')
+  const [repoQuery, setRepoQuery] = useState('')
   const [repo, setRepo] = useState(start?.repo ?? '')
   const [filters, setFilters] = useState({ ...defaultFilters, ...start?.filters })
   const [sort, setSort] = useState(start?.sort ?? (mode === 'home' ? 'mixed' : 'rank'))
@@ -641,6 +643,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
       })
     }
     setModal(null)
+    setRepoQuery('')
     switchSource(result ? 'scan' : 'demo')
     setTab(statusKeys.find((s) => result?.issues.some((i) => category(i) === s)) ?? 'investigate')
     setSort('rank')
@@ -652,6 +655,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     if (range) setFilters({ ...defaultFilters, ...range })
   }
   function close() {
+    setRepoQuery('')
     setModal(null)
   }
   function empty() {
@@ -911,7 +915,10 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
               <span />
               {discover ? 'ISSUE EXPLORER' : view === 'saved' ? 'BOOKMARKS' : 'DRAFTS'}
             </div>
-            <h1>
+            {home && !showcase ? <DiscoverCover onIssues={showResults} onRepos={q => {
+              setRepoQuery(q)
+              setModal('repos')
+            }} /> : <h1>
               {discover
                 ? scan?.query
                   ? 'GitHub 搜索结果'
@@ -919,7 +926,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                 : view === 'saved'
                   ? '我的收藏'
                   : '草稿箱'}
-            </h1>
+            </h1>}
             <div className="stats">
               {home && (
                 <>
@@ -994,6 +1001,11 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                 {home && <button className="btn board-fold" aria-expanded={!folded} onClick={() => fold(!folded)}>
                   <PanelsTopLeft />{folded ? '展开看板' : '收起看板'}
                 </button>}
+                {home && <button className="btn news-jump" onClick={() => {
+                  const news = document.getElementById('news-desk')
+                  news?.focus({ preventScroll: true })
+                  news?.scrollIntoView({ block: 'start' })
+                }}>资讯 ↓</button>}
                 <button className="btn browse-repos" onClick={() => setModal('repos')}><Search />搜索仓库</button>
                 {home ? (
                   <button className="btn" onClick={shuffle} disabled={ranked.length < 2} title="重排当前推荐，优先显示本页以外的 Issue">
@@ -1178,6 +1190,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           ) : (
             empty()
           )}
+          {home && !showcase && <NewsDesk />}
         </main>
       )}
       {!showcase && (
@@ -1290,7 +1303,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           }}
         />
       )}
-      {modal === 'repos' && <RepoSearch close={close} onResult={showResults}
+      {modal === 'repos' && <RepoSearch initialQuery={repoQuery} close={close} onResult={showResults}
         scan={name => { setScanTarget(name); setModal('scan') }} />}
       {modal === 'scan' && (
         <ScanDialog

@@ -13,6 +13,8 @@ export type Guidelines = {
   files: GuideFile[]
   reason?: string
   retryAfter?: number
+  stale?: boolean
+  fetchedAt?: number
 }
 
 type Topic = { label: string; pattern: RegExp; important?: boolean; checklist?: boolean }
@@ -37,6 +39,26 @@ const topics: Topic[] = [
 ]
 
 export type GuideHit = { label: string; path: string; line: number; end: number; quote: string; important: boolean }
+
+export type Checklist = {
+  repo: string; ref: string; provider: string; model: string; partial: boolean
+  items: { stage: string; text: string; path: string; line: number }[]
+}
+
+// Keep unchecked input and UI-only completion flags out of the task, including after local storage edits.
+export function checkedList(policy: Guidelines, list?: Checklist): Checklist | undefined {
+  if (!list || typeof list.repo !== 'string' || list.repo.toLowerCase() !== policy.repo.toLowerCase() ||
+      list.ref !== policy.ref || typeof list.provider !== 'string' || typeof list.model !== 'string' ||
+      !Array.isArray(list.items) || !list.items.length || list.items.length > 16) return
+  const lengths = new Map(policy.files.map(f => [f.path, f.content.split('\n').length]))
+  if (!list.items.every(i => i && ['参与限制', '开始前', '开发', '验证', '提交'].includes(i.stage) &&
+    typeof i.text === 'string' && /[\u4e00-\u9fff]/.test(i.text) && i.text.length <= 360 &&
+    Number.isInteger(i.line) && i.line > 0 && i.line <= (lengths.get(i.path) ?? 0))) return
+  const uncited = policy.files.some(f => !list.items.some(item => item.path === f.path))
+  return { repo: policy.repo, ref: policy.ref, provider: list.provider, model: list.model,
+    partial: !!list.partial || uncited || policy.status !== 'ready' || policy.files.some(f => f.truncated),
+    items: list.items.map(({ stage, text, path, line }) => ({ stage, text, path, line })) }
+}
 
 export function guidance(files: GuideFile[]): GuideHit[] {
   const hits = new Map<string, GuideHit>()
@@ -68,11 +90,12 @@ export function guidance(files: GuideFile[]): GuideHit[] {
   return topics.flatMap(topic => hits.get(topic.label) ?? [])
 }
 
-export function policyForTask(repo: string, ref: string, policy?: Guidelines) {
+export function policyForTask(repo: string, ref: string, policy?: Guidelines, list?: Checklist) {
   if (!policy || policy.repo.toLowerCase() !== repo.toLowerCase() || policy.ref !== ref)
     return { status: 'unavailable' as const, files: [], checks: [] }
   return {
     status: policy.status,
+    checklist: checkedList(policy, list),
     files: policy.files.map(({ kind, path, truncated }) => ({ kind, path, truncated })),
     checks: guidance(policy.files).map(({ label, path, line, end }) => ({ label, path, line, end })),
   }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Issue } from '../src/types.ts'
-import { category, draftText, prStatus, scoreParts } from '../src/recommend.ts'
+import { category, draftText, prStatus, pullLabel, scoreParts } from '../src/recommend.ts'
 
 const issue: Issue = {
   repo: 'example/sdk',
@@ -18,6 +18,16 @@ const issue: Issue = {
   url: 'https://github.com/example/sdk/issues/42',
   language: 'Python',
 }
+
+test('a downstream PR alone does not mean someone is implementing the issue upstream', () => {
+  const pr = { url: 'https://github.com/downstream/client/pull/31', number: 31, state: 'merged', title: 'CI' }
+  const local = { ...pr, url: 'https://github.com/Example/SDK/pull/31' }
+  assert.equal(pullLabel(issue, pr), 'downstream/client#31')
+  assert.equal(pullLabel(issue, local), '#31')
+  assert.equal(prStatus({ ...issue, prs: [pr] }), 'external')
+  assert.equal(category({ ...issue, prs: [pr] }), 'discuss')
+  assert.equal(category({ ...issue, prs: [pr, local] }), 'active')
+})
 
 test('an assignee or a linked PR takes precedence over uncertainty and labels', () => {
   assert.equal(category({ ...issue, assignees: ['dev'], prs: null }), 'active')

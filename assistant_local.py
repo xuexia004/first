@@ -85,7 +85,7 @@ def capabilities():
     return {"model": options[0]["model"] if options else "", "providers": options}
 
 
-def _completion(payload, messages, schema):
+def _completion(payload, messages, schema, *, extract=False):
     providers = _providers()
     if not providers:
         raise ValueError("尚未配置模型 API。")
@@ -109,6 +109,10 @@ def _completion(payload, messages, schema):
         fmt = {"type": "json_schema", "json_schema": {"name": "response", "strict": True, "schema": schema}}
     request = dict(model=p.model, messages=messages, response_format=fmt, stream=False)
     request["max_completion_tokens" if name == "openai" else "max_tokens"] = 8192
+    # Constrained extraction of a long guide can use the entire output budget
+    # before emitting JSON. Keep this local to extraction, never agent or patch calls.
+    if extract and name == "deepseek":
+        request["thinking"] = {"type": "disabled"}
     connection = HTTPSConnection(url.hostname, url.port, timeout=75)
     try:
         # Retry only a failed handshake, before sending any prompt or billable POST.
@@ -144,6 +148,8 @@ def _completion(payload, messages, schema):
         connection.close()
     try:
         choice = json.loads(raw)["choices"][0]
+        if isinstance(choice, dict) and choice.get("finish_reason") == "length":
+            raise OverflowError
         if not isinstance(choice, dict) or choice.get("finish_reason", "stop") != "stop":
             raise ValueError
         result = json.loads(choice["message"]["content"])
@@ -151,6 +157,8 @@ def _completion(payload, messages, schema):
             raise ValueError
         json.dumps(result, ensure_ascii=False, allow_nan=False).encode()
         return result
+    except OverflowError as exc:
+        raise ValueError(f"{p.label} 达到输出长度上限，未返回完整结果。请缩小范围或切换模型。") from exc
     except (TypeError, KeyError, IndexError, ValueError, RecursionError) as exc:
         raise ValueError("模型没有返回完整的 JSON 答复，请重试。") from exc
 

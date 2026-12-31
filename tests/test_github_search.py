@@ -112,7 +112,7 @@ class SearchTests(unittest.TestCase):
         self.assertNotIn("pending", row)
         self.assertEqual((row["repo"], row["language"]), ("demo/tool", "TypeScript"))
         self.assertEqual((row["prs"], row["discussion"]), ([], []))
-        self.get.side_effect = [META, (issue(), False), ([], False), gh.ScanError(429, "限流")]
+        self.get.side_effect = [META, (issue(), False), gh.ScanError(429, "限流"), ([], False)]
         row = gh.evidence("demo/tool", 1)
         self.assertEqual((row["prs"], row["discussion"]), (None, None))
 

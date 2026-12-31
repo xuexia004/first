@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowUpRight, ChevronRight, Newspaper, RefreshCw, Sparkles } from 'lucide-react'
-import { Dialog } from './Controls'
+import { Activity, ArrowUpRight, Footprints, Newspaper, RefreshCw, Sparkles } from 'lucide-react'
 import { api } from './workflow'
 import type { Issue } from './types'
 import type { Notes } from './notes'
@@ -23,8 +22,7 @@ export function activeDays(previous: string[] = []) {
   return previous.at(-1) === today ? previous : [...previous.slice(-167), today]
 }
 
-function Heatmap({ issues, notes }: { issues: Issue[]; notes: Notes }) {
-  const [personal, change] = useState(false)
+function Heatmap({ issues, notes, personal = false }: { issues: Issue[]; notes: Notes; personal?: boolean }) {
   const [hint, setHint] = useState('')
   // GitHub returns the most recently updated items first. At busy times a
   // whole batch fits in one hour, so adapt the time scale without inventing data.
@@ -66,12 +64,9 @@ function Heatmap({ issues, notes }: { issues: Issue[]; notes: Notes }) {
   const max = Math.max(4, ...cells.map(c => c.count))
   const caption = personal ? '近 24 周 · ' + cells.filter(c => c.count).length + ' 个活跃日'
     : total + ' 条推荐更新 · 每格 ' + unit
-  return <section className="pulse">
+  return <section className={'pulse' + (personal ? ' personal-pulse' : '')}>
     <div className="board-head">
-      <div className="pulse-switch">
-        {['Issue 热度', '我的足迹'].map((name, i) => <button key={name} aria-pressed={personal === !!i}
-          onClick={() => { change(!!i); setHint('') }}>{name}</button>)}
-      </div>
+      <h2>{personal ? <Footprints /> : <Activity />}{personal ? '我的足迹' : 'Issue 热度'}</h2>
       <div className="levels" aria-hidden="true">少{[0, 1, 2, 3, 4].map(n => <i key={n} data-level={n} />)}多</div>
     </div>
     <div className="heat-cells" aria-label={caption} onMouseLeave={() => setHint('')}>
@@ -91,7 +86,6 @@ function Headlines({ topic, title }: { topic: 'open' | 'ai'; title: string }) {
   const [feed, setFeed] = useState<Feed>()
   const [error, setError] = useState('')
   const [retry, refresh] = useState(0)
-  const [expanded, expand] = useState(false)
   const [filter, setFilter] = useState('')
   useEffect(() => {
     const ctrl = new AbortController()
@@ -99,7 +93,11 @@ function Headlines({ topic, title }: { topic: 'open' | 'ai'; title: string }) {
       if (document.hidden) return
       setError('')
       api<Feed>('news?topic=' + topic, undefined, AbortSignal.any([ctrl.signal, AbortSignal.timeout(18000)]))
-        .then((data) => { if (!ctrl.signal.aborted) setFeed(data) })
+        .then((data) => {
+          if (ctrl.signal.aborted) return
+          setFeed(data)
+          setFilter(old => data.sources.some(s => s.name === old) ? old : '')
+        })
         .catch(() => { if (!ctrl.signal.aborted) setError('资讯暂时不可用') })
     }
     load()
@@ -108,6 +106,7 @@ function Headlines({ topic, title }: { topic: 'open' | 'ai'; title: string }) {
     return () => { ctrl.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', load) }
   }, [topic, retry])
   const rows = feed?.items ?? []
+  const visible = filter ? rows.filter(s => s.source === filter) : rows
   const delayed = feed?.sources.filter(s => s.state !== 'ok') ?? []
   const status = error || (feed && !rows.length ? '来源暂不可用' : '')
   const render = (item: Story) => <a key={item.url} href={item.url} target="_blank" rel="noreferrer" title={item.title}>
@@ -115,35 +114,35 @@ function Headlines({ topic, title }: { topic: 'open' | 'ai'; title: string }) {
     <small>{item.source} · <time dateTime={item.published}>{md.format(new Date(item.published))}</time></small>
     <ArrowUpRight size={15} />
   </a>
-  return <section className="bulletin">
+  return <section className="bulletin" aria-label={title}>
     <div className="board-head">
-      <h2>{topic === 'ai' ? <Sparkles /> : <Newspaper />}{title}</h2>
-      {status ? <button className="text-btn" onClick={() => refresh(n => n + 1)}><RefreshCw size={13} />重试</button>
-        : <button className="text-btn" aria-label={'更多' + title} onClick={() => expand(true)} disabled={!feed}>
-          {delayed.length ? '部分来源延迟' : '更多'}<ChevronRight size={14} /></button>}
+      <h2>{topic === 'ai' ? <Sparkles /> : <Newspaper />}{title}<small>{feed && visible.length}</small></h2>
+      {(!!status || delayed.length > 0) && <button className="text-btn" onClick={() => refresh(n => n + 1)}>
+        <RefreshCw size={13} />{status || '部分来源延迟'} · 重试</button>}
     </div>
-    {rows.length ? <div className="headline-list">{rows.slice(0, 3).map(render)}</div>
-      : <p role="status">{status || '正在获取最新资讯…'}</p>}
-    {expanded && <Dialog title={title} close={() => expand(false)}>
-      <div className="news-browser">
-        <div className="chips">
-          <button aria-pressed={!filter} onClick={() => setFilter('')}>全部</button>
-          {feed?.sources.map(s => <button key={s.name} aria-pressed={filter === s.name}
-            title={s.checked ? '上次获取 ' + timeText(new Date(s.checked * 1000).toISOString()) : '无法连接'}
-            onClick={() => setFilter(s.name)}>{s.name}{s.state === 'cached' ? '（缓存）' : s.state === 'offline' ? '（离线）' : ''}</button>)}
-        </div>
-        <div className="headline-list">{rows.filter(s => !filter || s.source === filter).map(render)}</div>
-      </div>
-    </Dialog>}
+    <nav className="news-sources" aria-label={title + '来源'}>
+      <button aria-pressed={!filter} onClick={() => setFilter('')}>全部</button>
+      {feed?.sources.map(s => <button key={s.name} aria-pressed={filter === s.name}
+        title={s.checked ? '上次获取 ' + timeText(new Date(s.checked * 1000).toISOString()) : '无法连接'}
+        onClick={() => setFilter(s.name)}>{s.name}{s.state === 'cached' ? '（缓存）' : s.state === 'offline' ? '（离线）' : ''}</button>)}
+    </nav>
+    {visible.length ? <div className="headline-list">{visible.map(render)}</div>
+      : <p role="status">{status || (feed ? '该来源暂无资讯' : '正在获取最新资讯…')}</p>}
   </section>
+}
+
+export function NewsDesk() {
+  return <div className="news-desk" id="news-desk" tabIndex={-1}>
+    <Headlines topic="open" title="开源动态" />
+    <Headlines topic="ai" title="AI 资讯" />
+  </div>
 }
 
 export function Dashboard({ issues, notes }: { issues: Issue[]; notes: Notes }) {
   return <div className="home-board">
     <div className="board-row">
       <Heatmap issues={issues} notes={notes} />
-      <Headlines topic="open" title="开源动态" />
-      <Headlines topic="ai" title="AI 资讯" />
+      <Heatmap issues={issues} notes={notes} personal />
     </div>
   </div>
 }

@@ -15,6 +15,7 @@ import { Review } from './Review'
 import { Investigation, Changes, Verification } from './Steps'
 import { CodexPanel } from './CodexPanel'
 import { ContributionGuide } from './ContributionGuide'
+import type { Analysis } from './ChecklistPanel'
 import { PullRequest } from './PullRequest'
 import {
   contributionReport,
@@ -51,6 +52,7 @@ export function Workspace(props: WorkspaceProps) {
   const { issue, note, update, back, toggle, toast } = props
   const work = note?.work ?? {}
   const step = work.step ?? 0
+  const [analysis, report] = useState<Analysis>()
   const notice = evidenceNotice(issue, work)
   const done = progress(work, note?.verified ?? [], issue)
   const ready = !props.refreshing && done.slice(0, 4).every(Boolean)
@@ -90,7 +92,8 @@ export function Workspace(props: WorkspaceProps) {
         <SaveButton saved={!!note?.saved} onClick={toggle} />
       </div>
       <h1>{issue.title}</h1>
-      {!issue.demo && <ContributionGuide key={issue.repo} repo={issue.repo}
+      {!issue.demo && <ContributionGuide key={issueId(issue)} repo={issue.repo} number={issue.number}
+        report={report} packed={!!work.codex}
         sha={work.codex?.task.baseSha || work.ref} review={step === 4} />}
       {step !== 0 && notice && (
         <p role="alert" className="pr-alert">{notice} <button className="text-btn" onClick={() => go(0)}>返回核对</button></p>
@@ -113,7 +116,7 @@ export function Workspace(props: WorkspaceProps) {
       </div>
       {step === 0 && <Review {...props} />}
       {(step === 1 || (step === 2 && work.codex)) && !issue.demo &&
-        <CodexPanel {...common} key={issueId(issue)} localCodex={props.localCodex} verified={done[0] && !props.refreshing} />}
+        <CodexPanel {...common} analysis={analysis} key={issueId(issue)} localCodex={props.localCodex} verified={done[0] && !props.refreshing} />}
       {step === 1 && !work.codex && <Investigation {...common} />}
       {step === 2 && !work.codex && <Changes {...common} committed={props.committed} />}
       {step === 3 && <Verification {...common} />}

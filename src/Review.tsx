@@ -14,7 +14,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { assignees, pullRequests, repoName, type Note } from './model'
-import { draftText, prStatus } from './recommend'
+import { draftText, prStatus, pullLabel } from './recommend'
 import type { Issue, PullReference } from './types'
 
 import { IssueStory } from './IssueStory'
@@ -22,11 +22,11 @@ import { Repository } from './Repository'
 import { evidenceNotice, type StatusListener } from './workflow'
 
 const headings = ['Issue 原文', '负责人和关联 PR', '近期讨论']
-function PRLink({ pr }: { pr: PullReference }) {
+function PRLink({ pr, issue }: { pr: PullReference; issue: Issue }) {
   return (
     <p>
       <a href={pr.url || undefined} target="_blank" rel="noreferrer">
-        #{pr.number} · {pr.title} {pr.url && <ArrowUpRight size={14} />}
+        {pullLabel(issue, pr)} · {pr.title} {pr.url && <ArrowUpRight size={14} />}
       </a>{' '}
       ({pr.state}){pr.reference && ' · 引用 “' + pr.reference + '”'}
     </p>
@@ -78,13 +78,14 @@ function Evidence({ issue, n }: { issue: Issue; n: number }) {
     return (
       <>
         <p>负责人 · {assignees(issue)}</p>
-        {!!issue.prs?.length && <p>已有相关工作，请先核对改动范围与评审状态。</p>}
+        {prStatus(issue) === 'linked' && <p>已有相关工作，请先核对改动范围与评审状态。</p>}
+        {prStatus(issue) === 'external' && <p>已发现的引用来自其他仓库，请单独核实本仓库的进展。</p>}
         {issue.prs?.map((pr) => (
-          <PRLink key={pr.url || pr.number} pr={pr} />
+          <PRLink key={pr.url || pr.number} pr={pr} issue={issue} />
         ))}
         {!!issue.possiblePrs?.length && <p>仅标题相似，尚未确认关联</p>}
         {issue.possiblePrs?.map((pr) => (
-          <PRLink key={pr.url} pr={pr} />
+          <PRLink key={pr.url} pr={pr} issue={issue} />
         ))}
         {prStatus(issue) === 'clear' && (
           <p>

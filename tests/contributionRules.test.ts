@@ -51,3 +51,22 @@ test('Codex gets pinned review references without injecting repository instructi
   assert.equal(policyForTask('other/team', ref, policy).checks.length, 0)
   assert.equal(policyForTask(repo, ref, { ...policy, status: 'missing', files: [] }).status, 'missing')
 })
+
+test('handoff carries a checked Chinese list at this commit but not personal progress or untrusted fields', () => {
+  const tree = { branch: 'main', ref, paths: [], truncated: false, guide: null }
+  const i = { repo, number: 9, title: 'Regression', body: 'Reproduce', updatedAt: 'today' } as Issue
+  const item = { stage: '验证', text: '用 tox 运行测试。', line: 8, path: file.path, done: true, quote: 'SECRET' }
+  const list = { repo, ref, items: [item], partial: false, model: 'local', provider: 'demo' }
+  const task = makeTask(i, {}, tree, 'Test', undefined, policy, list)
+  assert.equal(task.contribution!.checklist?.items[0].text, item.text)
+  assert.equal(task.contribution!.checklist?.partial, true)
+  assert.equal(policyForTask(repo, ref, { ...policy, files: [file] }, list).checklist?.partial, false)
+  const downstream = { title: 'Migration', url: 'https://github.com/another/client/pull/31', number: 31, state: 'merged' }
+  const prompt = makeTask({ ...i, prs: [downstream] }, {}, tree, 'Test').prompt
+  assert.match(prompt, /"repo": "another\/client",\s+"number": 31/)
+  assert.match(task.prompt, /用 tox 运行测试/)
+  assert.doesNotMatch(JSON.stringify(task), /"done"|SECRET/)
+  for (const bad of [{ ...list, ref: 'a'.repeat(40) }, { ...list, repo: 'someone/else' },
+    { ...list, items: [{ ...item, line: 0 }] }, { ...list, items: [{ ...item, path: 'unrelated' }] }])
+    assert.throws(() => makeTask(i, {}, tree, 'Test', undefined, policy, bad), /清单/)
+})

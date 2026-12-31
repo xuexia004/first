@@ -327,7 +327,7 @@ export function IssueDetail({
       </div>
       <Repository issue={issue} />
       <p className="summary">{excerpt(issue)}</p>
-      {!issue.demo && <ContributionGuide repo={issue.repo} preview />}
+      {!issue.demo && <ContributionGuide repo={issue.repo} number={issue.number} preview />}
       <div className="analysis">
         <div className="section-heading">
           <Sparkles size={18} />

@@ -1,4 +1,14 @@
-import type { Issue } from './types'
+import type { Issue, PullReference } from './types'
+
+// Issue timelines also include PRs in downstream repositories.
+export function externalRepo(issue: Issue, pr: PullReference) {
+  const repo = pr.url?.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/\d+$/i)?.[1]
+  return repo && repo.toLowerCase() !== issue.repo.toLowerCase() ? repo : ''
+}
+
+export function pullLabel(issue: Issue, pr: PullReference) {
+  return externalRepo(issue, pr) + '#' + pr.number
+}
 
 function normalize(value: string) {
   return value
@@ -15,7 +25,7 @@ function labelsOf(issue: Issue) {
 
 // A v0.1 snapshot may have an empty timeline without ever checking open PRs.
 export function prStatus(issue: Issue) {
-  if (issue.prs?.length) return 'linked'
+  if (issue.prs?.length) return issue.prs.every(pr => externalRepo(issue, pr)) ? 'external' : 'linked'
   if (issue.pending) return 'pending'
   if (issue.possiblePrs?.length) return 'similar'
   const checked = issue.prCheck?.open === 'complete' && issue.prCheck.timeline === 'complete'
@@ -26,7 +36,7 @@ export function prStatus(issue: Issue) {
 export function category(issue: Issue): 'investigate' | 'discuss' | 'active' {
   const prs = prStatus(issue)
   if (issue.assignees.length || prs === 'linked') return 'active'
-  if (prs === 'unknown' || prs === 'similar') return 'discuss'
+  if (prs === 'unknown' || prs === 'similar' || prs === 'external') return 'discuss'
   const needsDiscussion = labelsOf(issue).some(
     (label) =>
       label === 'discussion' || label === 'needs discussion' || (!issue.demo && label === 'question'),

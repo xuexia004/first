@@ -2,7 +2,7 @@ import { importedTestGap, patchHash } from './verification.ts'
 import type { Issue } from './types'
 import type { Note } from './model'
 import type { Thread } from './discovery'
-import { draftText, prStatus } from './recommend.ts'
+import { draftText, prStatus, pullLabel } from './recommend.ts'
 import { evidenceWarning, generatePR, reviewDraft, bilingualDraft, type BilingualCopy, type ChineseReview, type DraftBasis } from './prDraft.ts'
 export { generatePR } from './prDraft.ts'
 
@@ -389,8 +389,8 @@ export function prReminder(issue: Issue) {
   if (issue.demo) return ''
   if (issue.prs?.length)
     return (
-      '已发现关联 PR ' + issue.prs.map((pr) => '#' + pr.number).join('、') +
-      '。请先核对工作范围，避免重复提交。'
+      (prStatus(issue) === 'external' ? '跨仓库引用 ' : '已发现关联 PR ') +
+      issue.prs.map(pr => pullLabel(issue, pr)).join('、') + '。请核对本仓库进展，避免重复提交。'
     )
   if (prStatus(issue) === 'similar') return '有标题相似的 PR，请先核对改动是否重叠。'
   if (prStatus(issue) !== 'clear')
