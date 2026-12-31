@@ -1,4 +1,5 @@
 """Loopback authentication, restart persistence and public dashboard boundaries."""
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -126,7 +127,7 @@ class LocalWorkspace(unittest.TestCase):
     def test_feed_disk_cache_and_outage(self):
         def sample(name, url):
             return {"at": time.time(), "items": [{"source": name, "title": "Article", "url": url,
-                                                   "published": "2026-01-01T12:00:00+00:00"}]}
+                                                   "published": datetime.fromtimestamp(time.time() - 1, timezone.utc).isoformat()}]}
         with patch("backend.bulletins._fetch", side_effect=sample):
             initial = Bulletins(self.root).read("open")
         self.assertEqual(len(initial["items"]), 2)

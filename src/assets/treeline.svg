@@ -1,0 +1,32 @@
+<svg viewBox="0 0 1360 182" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="slope" x2="1" y2=".2">
+      <stop stop-color="#bd4d2c"/><stop offset=".67" stop-color="#eb7d3b"/><stop offset="1" stop-color="#ffb86d"/>
+    </linearGradient>
+    <path id="fir" d="M0 0v-8l-12 3 8-15-5 3 7-15-5 3 6-14-3 2 5-19 5 19-3-2 6 14-5-3 7 15-5-3 8 15-12-3v8Z"/>
+  </defs>
+  <path fill="url(#slope)" d="M0 82Q62 96 115 127C193 157 211 123 309 138S440 175 598 182H0Z"/>
+  <path fill="#ca552c" d="m0 82 92 28 128 45L0 135Z"/>
+  <path fill="#d76831" d="M146 181Q283 120 349 144L522 182Z"/>
+  <g fill="#cf612f">
+    <use href="#fir" transform="translate(208 148) scale(.49)"/>
+    <use href="#fir" transform="translate(223 142) scale(.68)"/>
+    <use href="#fir" transform="translate(235 144) scale(.42)"/>
+    <use href="#fir" transform="translate(248 144) scale(.81)"/>
+    <use href="#fir" transform="translate(262 142) scale(.52)"/>
+    <use href="#fir" transform="translate(294 147) scale(.6)"/>
+    <use href="#fir" transform="translate(309 146) scale(.38)"/>
+  </g>
+  <g fill="#a93f23">
+    <path d="M0 118C68 99 138 128 209 150S332 137 463 182H0Z"/>
+    <use href="#fir" transform="translate(65 123) scale(.75)"/>
+    <use href="#fir" transform="translate(80 131) scale(.5)"/>
+    <use href="#fir" transform="translate(102 128) scale(.7)"/>
+    <use href="#fir" transform="translate(121 141) scale(1.1)"/>
+    <use href="#fir" transform="translate(142 137) scale(.63)"/>
+    <use href="#fir" transform="translate(166 146) scale(.86)"/>
+    <use href="#fir" transform="translate(179 149) scale(.55)"/>
+    <use href="#fir" transform="translate(192 150) scale(.35)"/>
+  </g>
+  <path fill="#88321d" d="M0 102Q121 153 195 154T372 182H0ZM1184 182Q1240 163 1294 156T1360 118V182Z"/>
+</svg>

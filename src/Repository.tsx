@@ -11,7 +11,7 @@ export function Repository({ issue, full = false }: { issue: Issue; full?: boole
     <section className={'repository ' + (full ? 'card repo-full' : 'repo-preview')}>
       <div className="repo-heading">
         <BookMarked size={16} />
-        <a href={url} title={issue.repo} target="_blank" rel="noreferrer">
+        <a href={url} data-tip={issue.repo} target="_blank" rel="noreferrer">
           {issue.demo ? repoName(issue) : issue.repo}
           {url && ' ↗'}
         </a>
@@ -27,15 +27,15 @@ export function Repository({ issue, full = false }: { issue: Issue; full?: boole
         <>
           {full && meta.description && <p>{meta.description}</p>}
           <div className="repo-metrics">
-            <span title="Star" className={full ? undefined : 'preview-stars'}>
+            <span data-tip="Star" aria-label={'Star ' + format(meta.stars)} className={full ? undefined : 'preview-stars'}>
               <Star size={14} />
               {format(meta.stars)}
             </span>
-            <span title="Fork">
+            <span data-tip="Fork" aria-label={'Fork ' + format(meta.forks)}>
               <GitFork size={14} />
               {format(meta.forks)}
             </span>
-            <span title="开放的 Issue 和 PR">
+            <span data-tip="开放的 Issue 和 PR" aria-label={'开放的 Issue 和 PR ' + format(meta.openIssues)}>
               <CircleDot size={14} />
               {format(meta.openIssues)} 开放项
             </span>

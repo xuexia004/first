@@ -3,6 +3,7 @@ import { ArrowUpRight, Sparkles } from 'lucide-react'
 import { checkedList, type Checklist, type Guidelines } from './contributionRules'
 import { localKey } from './model'
 import { useModelProviders } from './modelProviders'
+import { Select } from './SelectMenu'
 import { api } from './workflow'
 
 export type Analysis = { list?: Checklist; running: boolean; count: number }
@@ -65,9 +66,7 @@ export function ChecklistPanel({ data, number, active, packed, onChange }: {
       <strong><Sparkles size={16} />中文检查清单</strong>
       {list && <span>{done.length} / {list.items.length} 已核对 · {list.model}</span>}
       {provider && <>
-        <select aria-label="贡献分析模型" disabled={running} value={provider} onChange={e => select(e.target.value)}>
-          {options.map(([id, name]) => <option value={id} key={id}>{name}</option>)}
-        </select>
+        <Select label="贡献分析模型" variant="inline" options={options} disabled={running} value={provider} onChange={select} />
         <button className="btn" disabled={running} onClick={analyze}>
           {running ? '正在分析贡献要求…' : list ? '重新分析' : 'AI 提炼清单'}
         </button>
@@ -94,7 +93,7 @@ export function ChecklistPanel({ data, number, active, packed, onChange }: {
               onChange={() => save({ list, done: checked ? done.filter(n => n !== index) : [...done, index] })} />
             <b>{item.stage}</b><span>{item.text}</span>
           </label>
-          <a target="_blank" rel="noreferrer" title={item.path + ' · 第 ' + item.line + ' 行'}
+          <a target="_blank" rel="noreferrer" data-tip={item.path + ' · 第 ' + item.line + ' 行'}
             href={file.url + '#L' + item.line}>{file.kind === 'guide' ? '指南' : '模板'} L{item.line}<ArrowUpRight size={12} /></a>
         </div>
       })}

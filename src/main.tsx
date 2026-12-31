@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Tooltip } from './Tooltip'
 import {
   Bookmark,
   CheckCircle2,
@@ -724,6 +725,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   }
   return (
     <>
+      <Tooltip />
       <header className="global">
         <div className="wrap navbar">
           <button className="brand" onClick={() => navigate('discover')}>
@@ -766,7 +768,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             aria-label="个人空间"
             aria-current={section ? 'page' : undefined}
             onClick={() => personal(data.conflict || (account.local && !account.session) ? 'account' : 'profile')}
-            title="个人空间"
+            data-tip="个人空间"
           >
             <span>
               {data.displayName || account.session ? (
@@ -940,7 +942,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                   )}
                   <button
                     className="icon"
-                    title="刷新 GitHub 推荐"
+                    data-tip="刷新 GitHub 推荐"
                     aria-label="刷新 GitHub 推荐"
                     disabled={discovery.loading}
                     onClick={discovery.refresh}
@@ -964,7 +966,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                   <button
                     className="text-btn query-edit"
                     onClick={() => setModal('edit-search')}
-                    title={scan.query}
+                    data-tip={scan.query}
                   >
                     <Search />
                     {scan.query}
@@ -975,7 +977,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
               )}
               {discover && scan && !scan.query && (
                 <>
-                  <b className="scan-name" title={scan.repo}>
+                  <b className="scan-name" data-tip={scan.repo}>
                     {scan.repo}
                   </b>{' '}
                   · {collection.length} 条 Issue ·{' '}
@@ -1008,7 +1010,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                 }}>资讯 ↓</button>}
                 <button className="btn browse-repos" onClick={() => setModal('repos')}><Search />搜索仓库</button>
                 {home ? (
-                  <button className="btn" onClick={shuffle} disabled={ranked.length < 2} title="重排当前推荐，优先显示本页以外的 Issue">
+                  <button className="btn" onClick={shuffle} disabled={ranked.length < 2} data-tip="重排当前推荐，优先显示本页以外的 Issue">
                     <Shuffle />
                     换一批
                   </button>
@@ -1027,7 +1029,8 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
               </div>
             )}
           </section>
-          {home && !folded && <Dashboard issues={collection} notes={notes} />}
+          {home && <Dashboard key={discovery.language} feed={discovery.heatFeed} language={discovery.language}
+            notes={notes} folded={folded} />}
           {home && discovery.error && discovery.feed && (
             <p className="feed-notice">本次刷新失败，保留上次结果。{discovery.error}</p>
           )}
@@ -1046,7 +1049,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
                     }}
                   >
                     {label}
-                    <b title={code === 'all' ? '当前筛选范围内的 Issue' : '本批匹配标签的 Issue，可与其他分类重叠'}>
+                    <b data-tip={code === 'all' ? '当前筛选范围内的 Issue' : '本批匹配标签的 Issue，可与其他分类重叠'}>
                       {!discovery.feed && discovery.loading ? '–' : matches.filter(filter).length}
                     </b>
                   </button>

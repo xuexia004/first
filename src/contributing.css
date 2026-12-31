@@ -28,7 +28,7 @@
 .policy-tools, .policy-tools strong, .policy-check, .policy-check label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
 .policy-tools { margin-bottom: 8px }
 .policy-tools strong { font-size: 15px; margin-right: auto }
-.policy-tools select { color: var(--ink); font: inherit; max-width: 100%; border: 1px solid var(--line); background: var(--paper); padding: 6px; border-radius: 6px }
+.policy-tools .picker-inline { height: 32px; font-size: 13px; padding: 6px 10px }
 .policy-tools .btn { color: var(--accent-dark); font-size: 13px; border-radius: 6px; height: 32px; padding-inline: 12px }
 .policy-check { padding: 10px 0; justify-content: space-between; border-top: 1px solid var(--line) }
 .policy-check label { display: grid; grid-template-columns: auto auto minmax(0,1fr); align-items: start; flex: 1; cursor: pointer; font-size: 14px; line-height: 1.65 }

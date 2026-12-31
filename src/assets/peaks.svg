@@ -1,0 +1,25 @@
+<svg viewBox="0 0 1360 182" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="haze" x2="1" y2=".2">
+      <stop stop-color="#f6be88"/><stop offset=".6" stop-color="#ffdeb0"/><stop offset="1" stop-color="#ffeaca" stop-opacity=".18"/>
+    </linearGradient>
+    <linearGradient id="valley" x2=".94" y2=".58">
+      <stop stop-color="#ee905a"/><stop offset=".67" stop-color="#f7b574"/><stop offset="1" stop-color="#ffda9b" stop-opacity=".4"/>
+    </linearGradient>
+    <path id="bird" d="M0 0q6-1 10 4 4-6 10-6" fill="none" stroke="#a65332" stroke-width="2" stroke-linecap="round"/>
+  </defs>
+  <g fill="#fffaf0">
+    <path d="M30 46q18-4 33-3 28-15 56-2 20-3 55 5ZM267 76q16-6 47-5 36-18 63-3 20-1 42 8ZM425 41q21-4 36-3 15-8 36 0 13 0 28 3Z"/>
+    <path d="M6 54h63v2H6zM157 49h31v2h-31zM366 80h40v2h-40zM275 84h57v2h-57z"/>
+  </g>
+  <use href="#bird" transform="translate(231 46) scale(.7) rotate(8)"/>
+  <use href="#bird" transform="translate(253 38) rotate(-8)"/>
+  <use href="#bird" transform="translate(274 53) scale(.62) rotate(14)"/>
+  <path fill="url(#haze)" d="M0 71 66 91 103 87 167 53 191 70 206 68 272 97 327 82 385 101 429 95 521 128 673 158V182H0Z"/>
+  <path fill="#fff1d0" d="m167 53 24 17 15-2 66 29-60-14-22 1-9-13-9 6-9-8-17 2z"/>
+  <path fill="#f3ae72" opacity=".64" d="M0 70 73 95 130 89 167 53 149 83 164 80 118 120 0 128Z"/>
+  <path fill="url(#valley)" d="M0 66 32 72 73 60 96 77 113 74 181 111 226 92 242 94 264 87 357 120 401 114 595 170 659 182H0Z"/>
+  <path fill="#ffe0aa" d="M73 60 96 77 113 74 181 111 122 96 102 88 98 94ZM264 87 357 120 293 108Z"/>
+  <path fill="#f09a5e" d="M0 100 88 87 135 110 207 117 260 109 321 132 395 144 485 174 562 182H0Z"/>
+  <path fill="#ffdea6" d="M82 122q28-9 62-7 35-11 68 1 36-1 64 6ZM235 143q29-7 84-6 54-16 87 0 38-2 82 6Z" opacity=".83"/>
+</svg>

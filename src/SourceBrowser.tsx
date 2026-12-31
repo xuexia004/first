@@ -187,7 +187,7 @@ export function CodeLines({
           const n = offset + i + 1
           return (
             <div key={n} className={range === n ? 'highlight-line' : ''}>
-              <button title="选中行" aria-label={'选中第 ' + n + ' 行'} onClick={() => select(n)}>{n}</button>
+              <button data-tip="选中行" aria-label={'选中第 ' + n + ' 行'} onClick={() => select(n)}>{n}</button>
               <code>{line}</code>
             </div>
           )

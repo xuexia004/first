@@ -56,6 +56,7 @@
   margin-top: 13px;
 }
 .heat-cells i:hover {outline: 1px solid var(--accent-dark); outline-offset: 1px}
+.heat-cells i:focus-visible {outline: 2px solid var(--focus-ring); outline-offset: 1px}
 .heat-caption {margin-top: 8px; color: var(--muted); font-size: 12px}
 .headline-list {display: grid; min-width: 0}
 .headline-list a {
@@ -73,13 +74,8 @@
 .headline-list span {white-space: nowrap; text-overflow: ellipsis; overflow: hidden}
 .headline-list small {font-size: 11px; color: var(--muted); white-space: nowrap}
 .headline-list svg {display: none}
-.bulletin > p {font-size: 13px; padding-top: 20px; color: var(--muted)}
-dialog:has(.repo-browser), dialog:has(.news-browser) {width: min(780px, 94vw)}
-.news-browser .headline-list, .repo-hits {overflow-y: auto; max-height: 52dvh; overscroll-behavior: contain}
-.news-browser .headline-list a {grid-template-columns: minmax(0,1fr) auto auto; padding: 13px 4px}
-.news-browser .headline-list a span {white-space: normal}
-.news-browser .headline-list svg {display: block; color: var(--accent)}
-.news-browser .chips button[aria-pressed=true] {color: var(--accent-dark); border-color: var(--accent); background: var(--light)}
+dialog:has(.repo-browser) {width: min(780px, 94vw)}
+.repo-hits {overflow-y: auto; max-height: 52dvh; overscroll-behavior: contain}
 .repo-query, .repo-hits article, .repo-hits small, .repo-summary, .repo-hits a {
   display: flex;
   align-items: center;
@@ -132,8 +128,6 @@ dialog:has(.repo-browser), dialog:has(.news-browser) {width: min(780px, 94vw)}
   .repo-query .btn {padding-inline: 11px}
   .repo-hits .btn {padding-inline: 7px}
   .repo-hits article {align-items: start}
-  .news-browser .headline-list a {grid-template-columns: 1fr; gap: 3px}
-  .news-browser .headline-list svg {display:none}
   .hero .board-fold {font-size:11px}
   .hero:has(.browse-repos) .feed-actions {position: static; margin-top: 9px; flex-wrap:wrap; justify-content:flex-start}
   .hero:has(.browse-repos) .feed-actions .btn {font-size:12px; padding-inline: 8px}

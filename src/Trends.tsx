@@ -18,7 +18,7 @@ function Bars({ row, label }: { row: EventRow; label: string }) {
   const unit = 120 / row.bins.length
   const summary = row.bins.map(format).join(' · ')
   return (
-    <span className="trend-bars" title={label + '（从早到晚） ' + summary}>
+    <span className="trend-bars" data-tip={label + '（从早到晚） ' + summary}>
       <svg viewBox="0 0 120 32" role="img" aria-label={label + '，从早到晚 ' + summary}>
         {row.bins.map((value, i) => {
           const height = Math.max(1, value / peak * 31)
@@ -107,7 +107,7 @@ export default function Trends({ options, change, open }: {
           {data && <>
             {stale && <strong>上次快照</strong>}
             {data.metric === 'total' && data.partial && <strong>部分结果</strong>}
-            <span title={data.metric === 'total' ? '本次读取时间' : timeText(data.startAt) + ' – ' + timeText(data.endAt)}>
+            <span data-tip={data.metric === 'total' ? '本次读取时间' : timeText(data.startAt) + ' – ' + timeText(data.endAt)}>
               {total ? '读取于 ' : '统计至 '}{timeText(timestamp)}
             </span>
             {busy && <span>正在更新…</span>}
@@ -155,7 +155,7 @@ export default function Trends({ options, change, open }: {
                   <a href={'https://github.com/' + row.repo} target="_blank" rel="noreferrer">
                     <span>{owner}/</span>{repo}<ExternalLink size={13} />
                   </a>
-                  {'description' in row && row.description && <p className="trend-description" title={row.description}>{row.description}</p>}
+                  {'description' in row && row.description && <p className="trend-description" data-tip={row.description}>{row.description}</p>}
                   {lookupError?.repo === row.repo && <p role="alert" className="trend-error">{lookupError.message}</p>}
                 </th>
                 {'stars' in row ? <>

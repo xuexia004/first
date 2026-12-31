@@ -28,7 +28,19 @@ SOURCES = {
     ),
 }
 TTL = 900
+WEEK = 7 * 24 * 3600
 MAX_BYTES = 3 * 1024 * 1024
+
+
+def _recent(rows, now):
+    """Keep the rolling window even on a cache hit or a prolonged outage."""
+    for row in rows:
+        try:
+            date = datetime.fromisoformat(row["published"])
+            if date.tzinfo is not None and 0 <= now - date.timestamp() < WEEK:
+                yield {**row, "published": date.astimezone(timezone.utc).isoformat()}
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            continue
 
 
 def _fetch(name, url):
@@ -39,13 +51,13 @@ def _fetch(name, url):
         raise ValueError("Invalid feed")
     root = ElementTree.fromstring(raw)
     items = []
-    for node in root.findall("./channel/item")[:60]:
+    for node in root.findall("./channel/item")[:500]:
         try:
             title = " ".join(unescape(node.findtext("title", "")).split())
             link = node.findtext("link", "").strip()
             target = urlsplit(link)
             date = parsedate_to_datetime(node.findtext("pubDate", ""))
-            if (not title or date.tzinfo is None or date.timestamp() > time.time() + 300
+            if (not title or len(link) > 4096 or date.tzinfo is None or date.timestamp() > time.time() + 300
                     or target.scheme != "https" or target.netloc != urlsplit(url).netloc
                     or re.search(r"[\s\\]", link)):
                 continue
@@ -53,8 +65,6 @@ def _fetch(name, url):
                               published=date.astimezone(timezone.utc).isoformat()))
         except (TypeError, ValueError, OverflowError):
             continue
-        if len(items) >= 12:
-            break
     if not items:
         raise ValueError("Empty feed")
     return {"items": items, "at": time.time()}
@@ -73,7 +83,7 @@ class Bulletins:
         if path and url not in self.cache:
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(data.get("at"), (int, float)) and data.get("items") and all(
+                if isinstance(data.get("at"), (int, float)) and isinstance(data.get("items"), list) and all(
                     row["source"] == name and row["url"].startswith(f"https://{host}/")
                     and isinstance(row["title"], str) and isinstance(row["published"], str)
                     for row in data["items"]
@@ -82,7 +92,7 @@ class Bulletins:
             except (OSError, ValueError, TypeError, AttributeError, KeyError):
                 pass
         previous = self.cache.get(url)
-        if previous and time.time() - previous["at"] < TTL:
+        if previous and 0 <= time.time() - previous["at"] < TTL:
             return previous, False
         if time.monotonic() < self.retry.get(url, 0):
             return previous, True
@@ -91,6 +101,11 @@ class Bulletins:
         except (OSError, ValueError, HTTPException, ElementTree.ParseError, LookupError):
             self.retry[url] = time.monotonic() + 60
             return previous, True
+        # Short RSS feeds can drop stories before their seventh day. Keep still
+        # relevant entries from the previous fetch, preferring corrected titles.
+        merged = {item["url"]: item for item in _recent(previous["items"], data["at"])} if previous else {}
+        merged.update((item["url"], item) for item in _recent(data["items"], data["at"]))
+        data["items"] = sorted(merged.values(), key=lambda item: item["published"], reverse=True)[:500]
         self.cache[url] = data
         if path:
             try:
@@ -114,4 +129,5 @@ class Bulletins:
                                 "checked": data["at"] if data else None})
                 if data:
                     rows.update((row["url"], row) for row in data["items"])
-            return {"items": sorted(rows.values(), key=lambda r: r["published"], reverse=True), "sources": sources}
+            items = sorted(_recent(rows.values(), time.time()), key=lambda r: r["published"], reverse=True)
+            return {"items": items, "sources": sources}

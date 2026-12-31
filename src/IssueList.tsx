@@ -32,7 +32,7 @@ export const pageSize = 8
 export function SaveButton({ saved, onClick }: { saved: boolean; onClick: () => void }) {
   const name = saved ? '取消收藏' : '收藏 Issue'
   return (
-    <button className="icon save" aria-label={name} title={name} onClick={onClick} aria-pressed={saved}>
+    <button className="icon save" aria-label={name} data-tip={name} onClick={onClick} aria-pressed={saved}>
       <Bookmark size={19} fill={saved ? 'currentColor' : 'none'} />
     </button>
   )
@@ -49,7 +49,7 @@ function Tag({ label }: { label: string }) {
           ? 'green'
           : ''
   return (
-    <span className={'tag ' + color} title={label}>
+    <span className={'tag ' + color} data-tip={label}>
       {label}
     </span>
   )
@@ -57,7 +57,7 @@ function Tag({ label }: { label: string }) {
 
 function ScoreRing({ n }: { n: number }) {
   return (
-    <span className="score-ring" title={`推荐分 ${n} / 100`}>
+    <span className="score-ring" data-tip={`推荐分 ${n} / 100`}>
       <svg viewBox="0 0 42 42" aria-hidden="true">
         <circle cx="21" cy="21" r="18" stroke="#efebe5" />
         <circle cx="21" cy="21" r="18" pathLength="100" stroke="currentColor" strokeDasharray={n + ' 100'} />
@@ -191,9 +191,9 @@ export function IssueList({
                   >
                     {drafts ? <FilePenLine className="dot" /> : <CircleDot className="dot" />}
                     <span className="row-body">
-                      <b title={issue.title}>{issue.title}</b>
+                      <b data-tip={issue.title}>{issue.title}</b>
                       <span className="meta">
-                        <span className="repo-name" title={issue.repo}>
+                        <span className="repo-name" data-tip={issue.repo}>
                           {repoName(issue)}
                         </span>
                         <span>#{issue.number}</span>
@@ -204,7 +204,7 @@ export function IssueList({
                         ))}
                       </span>
                     </span>
-                    <span className="issue-updated" title={dateText(issue.updatedAt)}>
+                    <span className="issue-updated" data-tip={dateText(issue.updatedAt)}>
                       {issue.demo
                         ? ''
                         : new Date(issue.updatedAt).toLocaleDateString('zh-CN', {
@@ -321,7 +321,7 @@ export function IssueDetail({
         </span>
         <SourceLink issue={issue} />
       </div>
-      <h2 title={issue.title}>{issue.title}</h2>
+      <h2 data-tip={issue.title}>{issue.title}</h2>
       <div className="issue-stamp" id="issue-selection">
         #{issue.number} · {issue.comments} 条评论 · 更新于 {dateText(issue.updatedAt)}
       </div>
@@ -344,7 +344,7 @@ export function IssueDetail({
         </div>
         <ul>
           {parts.map((p, k) => (
-            <li key={k} title={p.hint}>
+            <li key={k} data-tip={p.hint}>
               <i className={'part' + k} />
               <span>{p.label}</span>
               <strong>+{p.points}</strong>

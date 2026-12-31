@@ -62,7 +62,7 @@ export function PiShelf({ context, items, candidates, waiting, disabled, select,
   function link(id: string, title: string, number?: number) {
     return <button key={id} disabled={disabled} className="pi-link" aria-label={'切换到' + label(id)}
       aria-current={id === context ? 'page' : undefined}
-      title={label(id) + (title ? ' · ' + title : '')} onClick={() => choose(id)}>
+      data-tip={label(id) + (title ? ' · ' + title : '')} onClick={() => choose(id)}>
       {number ? <span>{'#' + number}</span> : <Compass size={17} />}
       {waiting.has(id) && <i aria-label="运行中" />}
     </button>
@@ -70,14 +70,14 @@ export function PiShelf({ context, items, candidates, waiting, disabled, select,
   return <>
     <div className="pi-rail" role="navigation" aria-label="Issue 会话">
       <button ref={back} className="pi-manage" aria-expanded={!!section}
-        aria-label="管理 Issue 会话" title="管理 Issue 会话" onClick={() => section ? close() : show('会话')}>
+        aria-label="管理 Issue 会话" data-tip="管理 Issue 会话" onClick={() => section ? close() : show('会话')}>
         <PanelLeftOpen size={18} /> 会话
       </button>
       <div className="pi-links">
         {link('overview', '概览')}
         {visible.map(item => link(item.id, item.title, sessionRef(item.id)?.number))}
       </div>
-      <button className="pi-add" title="关联其他 Issue" aria-label="关联其他 Issue" onClick={() => show('关联')}>
+      <button className="pi-add" data-tip="关联其他 Issue" aria-label="关联其他 Issue" onClick={() => show('关联')}>
         <Plus size={19} />
       </button>
     </div>
@@ -108,7 +108,7 @@ export function PiShelf({ context, items, candidates, waiting, disabled, select,
                 : !!item.stage && <small>{item.stage}</small>}
             </button>
             {section !== '关联' && <button className="icon" disabled={waiting.has(item.id)} onClick={() => hide(item.id, !item.hidden)}
-              title={item.hidden ? '恢复会话' : '从侧栏隐藏，保留对话和任务'}
+              data-tip={item.hidden ? '恢复会话' : '从侧栏隐藏，保留对话和任务'}
               aria-label={(item.hidden ? '恢复' : '隐藏') + label(item.id)}>
               {item.hidden ? <ArchiveRestore size={16} /> : <Archive size={16} />}
             </button>}

@@ -445,7 +445,7 @@ export default function AgentPanel(props: Props) {
         <button
           className="icon"
           disabled={!!busy || applying || !turns.length}
-          title="清空当前对话"
+          data-tip="清空当前对话"
           aria-label="清空当前对话"
           onClick={() => {
             setTurns([])
@@ -455,7 +455,7 @@ export default function AgentPanel(props: Props) {
         >
           <Eraser />
         </button>
-        <button ref={dismiss} className="icon" title="关闭助手" aria-label="关闭助手" onClick={close}>
+        <button ref={dismiss} className="icon" data-tip="关闭助手" aria-label="关闭助手" onClick={close}>
           <X />
         </button>
       </div>
@@ -463,17 +463,17 @@ export default function AgentPanel(props: Props) {
         <i />{' '}
         {issue ? (
           <>
-            <b title={issue.repo}>{issue.repo}</b>#{issue.number}
+            <b data-tip={issue.repo}>{issue.repo}</b>#{issue.number}
           </>
         ) : <b>{readOnly ? context.replace(/^demo:/, '') : '概览对话'}</b>}
         {issue && <button className="pi-recall" aria-label="编辑此 Issue 记忆" aria-expanded={editing}
-          onClick={() => setEditing(!editing)} title={memory.text ? '查看和编辑此 Issue 的记忆' : '记录此 Issue 的记忆'}>
+          onClick={() => setEditing(!editing)} data-tip={memory.text ? '查看和编辑此 Issue 的记忆' : '记录此 Issue 的记忆'}>
           <BookOpen size={14} /> {attached ? '附带记忆' : memory.text ? '已记忆' : '记忆'}
         </button>}
       </div>
       {issue && <div className="pi-topic">
         <span>{issue.demo ? '演示 · ' : ''}{focus.workspace ? stages[note?.work?.step ?? 0] : '浏览中'}</span>
-        <b title={issue.title}>{issue.title}</b>
+        <b data-tip={issue.title}>{issue.title}</b>
       </div>}
       {editing && issue && <MemoryEditor key={context + memoryTarget} initial={memory} model={model} provider={memoryTarget}
         close={() => setEditing(false)} save={value => { sessions.saveMemory(value); setEditing(false) }} />}
@@ -487,7 +487,7 @@ export default function AgentPanel(props: Props) {
           <div className="pi-intro">
             <h3>快捷操作</h3>
             {actions(false)}
-            <button className="pi-profile" onClick={preferences} title="设置推荐偏好">
+            <button className="pi-profile" onClick={preferences} data-tip="设置推荐偏好">
               <Settings2 size={15} />
               <span>{skills.slice(0, 3).join(' · ') || '设置推荐偏好'}</span>
               {skills.length > 3 && '+' + (skills.length - 3)}
@@ -645,12 +645,12 @@ export default function AgentPanel(props: Props) {
               !showcase && <small>{loadingModels ? '正在读取模型配置…' : modelError || '尚未配置模型 API'}</small>
             )}
             {!showcase && (
-              <button type="button" title="搜索 GitHub" aria-label="打开搜索条件" onClick={onSearch}>
+              <button type="button" data-tip="搜索 GitHub" aria-label="打开搜索条件" onClick={onSearch}>
                 <Search size={16} />
               </button>
             )}
             {busy ? (
-              <button type="button" className="pi-send" title="停止" aria-label="停止" onClick={stop}>
+              <button type="button" className="pi-send" data-tip="停止" aria-label="停止" onClick={stop}>
                 <Square size={13} fill="currentColor" />
               </button>
             ) : (

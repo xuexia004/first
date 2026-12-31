@@ -37,7 +37,7 @@ function Report({ report, view, busy, disabled }: Complete) {
         <section className={guide.caution ? 'cg-guide cg-warning' : 'cg-guide'}>
           {guide.caution && <p><CircleAlert size={15} /> {guide.caution}</p>}
           {guide.url.startsWith('https://github.com/') && (
-            <a href={guide.url.split('#')[0] + '#L' + guide.line} title={guide.path}
+            <a href={guide.url.split('#')[0] + '#L' + guide.line} data-tip={guide.path}
               target="_blank" rel="noreferrer">
               核对贡献指南 · 第 {guide.line} 行 <ArrowUpRight size={14} />
             </a>
@@ -134,7 +134,7 @@ function Neighbors({ incoming, nodes, choose }: {
       <div className="cg-branch">
         {!group.length && <p className="cg-missing">本次未检出</p>}
         {group.map((node) => (
-          <button className="cg-node" key={node.id} title={node.name + ' · ' + node.path + ':' + node.line}
+          <button className="cg-node" key={node.id} data-tip={node.name + ' · ' + node.path + ':' + node.line}
             aria-label={title + ' ' + node.name + ' ' + node.path + ':' + node.line} onClick={() => choose(node)}>
             <bdi>{node.name}</bdi>
             <small>{locationOf(node)}</small>
@@ -173,7 +173,7 @@ function Diagram({ report, view, start, busy, disabled, outdated }: Complete) {
     <div className="cg-diagram">
       <div className="cg-diagram-head">
         <h3>调用关系</h3>
-        <button className="cg-return" aria-label="返回上个符号" title="返回上个符号" disabled={!trail.length}
+        <button className="cg-return" aria-label="返回上个符号" data-tip="返回上个符号" disabled={!trail.length}
           onClick={() => choose()}><Undo2 size={15} /></button>
         <Select variant="inline" label="定位符号" value={node.id}
           options={nodes.map((n) => [n.id, n.name + ' · ' + locationOf(n)])}
@@ -210,7 +210,7 @@ function Diagram({ report, view, start, busy, disabled, outdated }: Complete) {
           <h4>其他已查定义</h4>
           <p>当前符号未检出直接调用关系。若涉及别名或动态调用，请结合运行结果核实。</p>
           {otherDefinitions.map((n) => (
-            <button key={n.id} onClick={() => choose(n)} title={n.path + ':' + n.line}>
+            <button key={n.id} onClick={() => choose(n)} data-tip={n.path + ':' + n.line}>
               <bdi>{n.name}</bdi>
               <small>{locationOf(n)}</small>
               <ChevronRight size={15} />
@@ -280,7 +280,7 @@ export default function GraphPanel(props: GraphProps) {
           <div>
             <h2>代码调查</h2>
             {report ? (
-              <p title={report.index.ref}><GitCommitHorizontal size={14} />{report.index.ref.slice(0, 9)} · {report.nodes.length} 个符号</p>
+              <p data-tip={report.index.ref}><GitCommitHorizontal size={14} />{report.index.ref.slice(0, 9)} · {report.nodes.length} 个符号</p>
             ) : <p>用 CodeGraph 追踪调用关系，定位相关测试</p>}
           </div>
         </div>
@@ -299,7 +299,7 @@ export default function GraphPanel(props: GraphProps) {
           )}
           {report && !busy && (
             <button type="button" className="cg-fold" aria-expanded={open} aria-controls={region}
-              aria-label={open ? '收起报告' : '展开报告'} title={open ? '收起报告' : '展开报告'}
+              aria-label={open ? '收起报告' : '展开报告'} data-tip={open ? '收起报告' : '展开报告'}
               onClick={() => setOpen(!open)}><ChevronDown size={18} /></button>
           )}
         </form>

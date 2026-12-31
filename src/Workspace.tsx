@@ -78,7 +78,7 @@ export function Workspace(props: WorkspaceProps) {
         <button
           className="text-btn export"
           disabled={props.stale || props.refreshing || !!notice}
-          title={notice || undefined}
+          data-tip={notice || undefined}
           onClick={() =>
             saveFile(
               downloadName(issue, work.ref, 'md', work.check?.digest),
@@ -232,7 +232,7 @@ export function Records({ notes, open, remove, exit }: RecordsProps) {
                     </button>
                     <button
                       className="icon"
-                      title="删除工作记录，保留收藏与留言草稿"
+                      data-tip="删除工作记录，保留收藏与留言草稿"
                       aria-label="删除工作记录"
                       onClick={() => setRemoving(key)}
                     >

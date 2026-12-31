@@ -95,7 +95,9 @@ export function useDiscovery(enabled: boolean, skills: string[], reading = false
     }
   }, [language, enabled, key, round])
   return {
-    feed: current?.feed, cached: current?.cached, loading, error,
+    feed: current?.feed, language, cached: current?.cached, loading, error,
+    // Sample new activity even when the reader keeps the previous Issue list.
+    heatFeed: current && (pending ?? current.feed),
     pending: !!pending,
     accept: () => {
       if (pending) setSnapshot({ language, feed: pending })

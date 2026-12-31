@@ -465,7 +465,7 @@ export function PersonalSpace({
               {initial ? Array.from(initial)[0].toUpperCase() : <UserRound size={24} />}
             </b>
             <div>
-              <strong title={display}>{display}</strong>
+              <strong data-tip={display}>{display}</strong>
               {data.displayName && <span>{login ? '@' + login : '游客模式'}</span>}
             </div>
           </div>

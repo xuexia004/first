@@ -170,16 +170,6 @@
 .codex-grid .panel-inner details summary { cursor: pointer; }
 .codex-grid details[open] summary { margin-bottom: 10px; }
 .codex-grid .chosen-summary { font-size: 14px; }
-.diff-picker {
-  width: 100%;
-  margin-top: 6px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  color: inherit;
-  font: inherit;
-  background: #fffdf9;
-  border: 1px solid var(--line);
-}
 .stage-panel header {
   min-height: 65px;
   padding: 16px 24px;

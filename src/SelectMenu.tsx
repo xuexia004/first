@@ -32,7 +32,6 @@ export function Select(props: SelectProps) {
       {nativePicker ? (
         <select
           className="picker-input"
-          title={current}
           aria-label={label}
           disabled={disabled}
           value={value}

@@ -659,7 +659,7 @@ export function Changes(props: StepProps & { committed: CommitCheck }) {
         icon={<FileCode2 />}
         title="修改文件"
         tools={
-          <span className="file-chip" title={w.path}>
+          <span className="file-chip" data-tip={w.path}>
             {w.path}
           </span>
         }
@@ -766,13 +766,11 @@ export function Diff({ text, paths }: { text: string; paths?: string[] }) {
   const selected = paths?.indexOf(file) ?? -1
   const partial = selected >= 0 ? text.split(/(?=^diff --git )/m)[selected] : undefined
   return <>
-    {paths && paths.length > 1 && <label className="work-field">
+    {paths && paths.length > 1 && <div className="work-field">
       按文件审阅
-      <select className="diff-picker" value={file} onChange={e => setFile(e.target.value)}>
-        <option value="">全部 {paths.length} 个文件</option>
-        {paths.map(p => <option value={p} key={p}>{p}</option>)}
-      </select>
-    </label>}
+      <Select label="按文件审阅" variant="field" value={file} onChange={setFile}
+        options={[['', `全部 ${paths.length} 个文件`], ...paths.map((p): [string, string] => [p, p])]} />
+    </div>}
     <DiffLines key={file} text={partial ?? text} />
   </>
 }

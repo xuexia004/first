@@ -1,0 +1,25 @@
+<svg viewBox="0 0 1360 182" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" fill="#69291b">
+  <defs>
+    <path id="tree" d="M-1.5 0V-14L-18-8-7-30-13-27-4-46-10-42-2-62-6-60 0-85 6-60 2-62 10-42 4-46 13-27 7-30 18-8 1.5-14V0Z"/>
+    <path id="light" fill="#a64425" d="M0-85 6-60 2-62 10-42 4-46 13-27 7-30 18-8 5-17 2-34 0-43Z"/>
+  </defs>
+  <path d="M0 131C66 136 113 166 178 166Q222 164 284 182H0ZM1240 182Q1308 146 1360 149V182Z"/>
+  <use href="#tree" transform="translate(0 157) scale(1.39)"/>
+  <use href="#tree" transform="translate(29 148) scale(1.04)"/>
+  <use href="#tree" transform="translate(59 164) scale(1.69)"/>
+  <use href="#light" transform="translate(59 164) scale(1.69)"/>
+  <use href="#tree" transform="translate(88 161) scale(.8)"/>
+  <use href="#tree" transform="translate(106 174) scale(.66)"/>
+  <use href="#tree" transform="translate(145 179) scale(1.02)"/>
+  <use href="#light" transform="translate(145 179) scale(1.02)"/>
+  <use href="#tree" transform="translate(166 183) scale(.67)"/>
+  <use href="#tree" transform="translate(208 190) scale(.53)"/>
+  <g fill="#54251b">
+    <path d="M0 142 114 182H0ZM1275 182 1360 147V182Z"/>
+    <use href="#tree" transform="translate(13 186) scale(1.65)"/>
+    <use href="#tree" transform="translate(82 194) scale(1.15)"/>
+    <use href="#tree" transform="translate(1277 192) scale(.85)"/>
+    <use href="#tree" transform="translate(1305 183) scale(.64)"/>
+    <use href="#tree" transform="translate(1352 185) scale(1.88)"/>
+  </g>
+</svg>

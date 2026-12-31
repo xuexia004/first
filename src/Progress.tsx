@@ -32,7 +32,7 @@ export function OpenTasks({ tasks, open, list, current }: Props & { current: Iss
           <button
             key={issueId(issue)}
             onClick={() => open(issue)}
-            title={issue.title}
+            data-tip={issue.title}
             aria-current={issueId(issue) === issueId(current) ? 'page' : undefined}
           >
             <CircleDashed size={14} />
@@ -122,14 +122,14 @@ function TrackedRow({ note, open, archive, onStatus }: {
           <button
             className="icon"
             aria-label="追踪最新状态"
-            title="追踪最新状态"
+            data-tip="追踪最新状态"
             onClick={check}
             disabled={loading}
           >
             <RotateCw className={loading ? 'spinning' : ''} />
           </button>
         )}
-        <button className="icon" aria-label="移入贡献记录" title="归档，保留贡献记录" onClick={archive}>
+        <button className="icon" aria-label="移入贡献记录" data-tip="归档，保留贡献记录" onClick={archive}>
           <Archive />
         </button>
         <button className="btn" onClick={open}>

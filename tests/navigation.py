@@ -103,7 +103,7 @@ def exercise(page, fixture):
     page.locator('.issue').nth(1).click()
     page.locator('.wide').click()
     expect(review).to_have_text('Add examples for structured tool output')
-    page.locator('.task-switch button[title]:not([aria-current])').first.click()
+    page.locator('.task-switch button[data-tip]:not([aria-current])').first.click()
     expect(review).to_have_text('Document client timeout defaults')
 
     # User input must survive Back without leaking into another task.

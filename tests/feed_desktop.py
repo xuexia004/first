@@ -168,7 +168,7 @@ def exercise(page, offline):
     expect(page.locator(".detail h2")).to_have_text(selected["title"])
     expect(page.locator(".repo-heading a")).to_have_attribute("href", repo_url)
     expect(page.locator(".repo-metrics")).to_contain_text("23 开放项")
-    expect(page.locator('.repo-metrics [title="Star"]')).not_to_be_visible()
+    expect(page.locator('.repo-metrics [data-tip="Star"]')).not_to_be_visible()
     button("核实并进入工作区").click()
     expect(page.locator(".review h1")).to_have_text(selected["title"])
     progress = button("进行中")

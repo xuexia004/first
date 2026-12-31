@@ -1,0 +1,39 @@
+.lens-tip {
+  position: fixed;
+  z-index: 1000;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  width: max-content;
+  max-width: min(360px, 100vw - 16px);
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: #332923;
+  color: #fffcf7;
+  font-size: 13px;
+  font-weight: 480;
+  line-height: 1.55;
+  letter-spacing: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  box-shadow: 0 3px 6px #44271014, 0 6px 20px #44271024;
+}
+.lens-tip::after {
+  content: '';
+  position: absolute;
+  left: var(--arrow);
+  width: 8px;
+  height: 8px;
+  transform: translateX(-50%) rotate(45deg);
+  border-radius: 1px;
+  background: inherit;
+}
+.lens-tip[data-side=above]::after { bottom: -4px }
+.lens-tip[data-side=below]::after { top: -4px }
+@media (prefers-reduced-motion: no-preference) {
+  .lens-tip { animation: tip-appear .12s ease-out }
+}
+@keyframes tip-appear {
+  from { opacity: 0; transform: translateY(2px) }
+}
