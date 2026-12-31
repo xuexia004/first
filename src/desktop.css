@@ -237,15 +237,14 @@
 .story-side .draft footer .btn { height:36px; padding:0 12px }
 @media(min-width:1010px) {
   body:has(.pi-shell) .task-tabs {
-    width:min(calc(100% - var(--pi-width) - 68px),1420px);
-    margin-left:max(28px,calc((100vw - var(--pi-width) - 1460px) / 2))
+    width:var(--pi-main);
+    margin-left:var(--pi-left)
   }
 }
 @media(max-width:1650px) {
   body:has(.pi-shell) .issue-updated { display:none }
 }
 @media(max-width:1329px) {
-  body:has(.pi-shell) .task-tabs { width:calc(100% - var(--pi-width) - 49px); margin-left:18px }
   body:has(.pi-shell) .feed-actions { right:12px; bottom:12px; gap:5px }
   body:has(.pi-shell) .feed-actions .btn { padding:0 9px }
   body:has(.pi-shell) .stats > span:not(.demo-mark) { display:none }

@@ -5,6 +5,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from threading import BoundedSemaphore
 from contextlib import asynccontextmanager, contextmanager
 
 import uvicorn
@@ -119,6 +120,9 @@ def create_app(local_dir=None):
     install_accounts(app, local_dir)
     feeds = Bulletins(local_dir)
     guides = GuideCache(local_dir)
+    # Only the loopback workspace can run two Pi threads alongside a checklist.
+    # Hosted services retain their existing shared model budget.
+    chat_slots = BoundedSemaphore(2) if local_dir is not None else None
 
     @app.get("/api/news")
     def news(topic: str):
@@ -170,7 +174,8 @@ def create_app(local_dir=None):
                   "/api/contribution-checklist": lambda data: checklist.analyze(data, guides.read),
                   "/api/pr-draft": assistant_local.pr_draft,
                   "/api/lab": lab.run_lab, "/api/graph": codegraph.graph}[path]
-        with capacity(server.POST_SLOTS[path]):
+        slot = chat_slots if path == "/api/agent" and chat_slots is not None else server.POST_SLOTS[path]
+        with capacity(slot):
             data = await payload(request, path)
             try:
                 return await run_in_threadpool(action, data)

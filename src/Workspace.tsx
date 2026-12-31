@@ -40,6 +40,7 @@ type WorkspaceProps = {
   refresh: () => void
   onStatus: StatusListener
   refreshing: boolean
+  evidenceFailure?: string
   stale?: boolean
   note?: Note
   update: (patch: Partial<Note>) => void
@@ -96,7 +97,7 @@ export function Workspace(props: WorkspaceProps) {
         report={report} packed={!!work.codex}
         sha={work.codex?.task.baseSha || work.ref} review={step === 4} />}
       {step !== 0 && notice && (
-        <p role="alert" className="pr-alert">{notice} <button className="text-btn" onClick={() => go(0)}>返回核对</button></p>
+        <p role="alert" className="pr-alert">{notice} {props.evidenceFailure} <button className="text-btn" onClick={() => go(0)}>返回核对</button></p>
       )}
       {step > 2 && work.codex && work.codex.updatedAt !== issue.updatedAt &&
         <p role="alert" className="pr-alert">当前成果基于旧版 Issue。<button className="text-btn" onClick={() => go(1)}>回到任务包</button></p>}

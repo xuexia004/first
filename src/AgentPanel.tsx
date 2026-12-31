@@ -31,10 +31,9 @@ import { apiPlanner, contributionTools, guidedPlan, requestEvidence, type Focus,
 import { useModelProviders } from './modelProviders'
 import { runPi, type Trace } from './pi'
 
-import type { Turn } from './accountData'
 import { IssueAI } from './IssueAI'
-import { MemoryEditor, PiShelf } from './PiShelf'
-import { modelHistory, sessionRef, sharedMemory } from './piSessions'
+import { MemoryEditor, PiShelf, PiThreads } from './PiShelf'
+import { chatKey, modelHistory, sessionRef, sharedMemory } from './piSessions'
 import { usePiSessions, type ChatProps } from './usePiSessions'
 import { demoIssues } from './demo'
 
@@ -120,7 +119,7 @@ export default function AgentPanel(props: Props) {
   const focus = override ? { ...page, issue: undefined, note: undefined, workspace: false } : page
   const { issue, skills, note } = focus
   const sessions = usePiSessions(props, page.issue, props.sessionIssues, context)
-  const { turns, setTurns, storageError, memory } = sessions
+  const { turns, thread, append: finish, storageError, memory } = sessions
   const [editing, setEditing] = useState(false)
   const [switching, setSwitching] = useState(false)
   const lookup = useRef<AbortController | null>(null)
@@ -131,16 +130,18 @@ export default function AgentPanel(props: Props) {
   }, [selected, page.workspace])
   const runs = useRef(new Map<string, AbortController>())
   const [activity, setActivity] = useState<Record<string, SessionRun>>({})
-  const { busy = '', trace, result: current } = activity[context] ?? {}
+  const { busy = '', trace, result: current } = activity[thread] ?? {}
   // Capture this render's key: responses may finish while a different Issue
   // occupies the workspace. Only the originating chat receives its preview.
   function updateRun(change: Partial<SessionRun>) {
-    setActivity(prev => ({ ...prev, [context]: { ...prev[context], ...change } }))
+    setActivity(prev => ({ ...prev, [thread]: { ...prev[thread], ...change } }))
   }
   const setCurrent = (result: SessionRun['result']) => updateRun({ result })
   const setTrace = (trace: Trace[]) => updateRun({ trace })
-  // A discovery prompt can follow list selection until the user starts a chat.
-  const draftKey = localKey('pi-input:' + (focus.workspace || turns.length || busy ? context : 'overview'))
+  // An unbound discovery prompt can follow the list selection. Once a chat
+  // exists, a draft belongs exclusively to its thread and sync scope.
+  const draftKey = !focus.workspace && !turns.length && !busy && !sessions.selection[context] && thread === context
+    ? localKey('pi-input:' + (conversation ? 'shared:' : '') + 'overview') : sessions.draftKey
   const [message, displayMessage] = useState('')
   useLayoutEffect(() => {
     try { displayMessage(sessionStorage.getItem(draftKey) ?? '') } catch { displayMessage('') }
@@ -170,6 +171,12 @@ export default function AgentPanel(props: Props) {
   const attached = issue && model ? sharedMemory(memory, memoryTarget) : undefined
   const scroll = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  const jump = useRef<number | null>(null)
+  function pickThread(id: string, index?: number) {
+    sessions.selectThread(id)
+    jump.current = index ?? null
+    input.current?.focus({ preventScroll: true })
+  }
   const dialog = useRef<HTMLDialogElement>(null)
   const dismiss = useRef<HTMLButtonElement>(null)
   const [viewport] = useState(() => window.matchMedia('(max-width: 1009px)'))
@@ -222,16 +229,20 @@ export default function AgentPanel(props: Props) {
   useEffect(() => {
     const el = scroll.current
     if (!el) return
-    const last = el.querySelectorAll<HTMLElement>('.pi-turn')[turns.length - 1]
-    el.scrollTop = busy || confirm || !last ? el.scrollHeight : Math.max(0, last.offsetTop - 15)
-  }, [context, turns.length, busy, trace, confirm, compact])
+    const rows = el.querySelectorAll<HTMLElement>('.pi-turn')
+    const selected = jump.current === null ? undefined : rows[jump.current]
+    jump.current = null
+    const last = rows[turns.length - 1]
+    el.scrollTop = selected ? Math.max(0, selected.offsetTop - 15)
+      : busy || confirm || !last ? el.scrollHeight : Math.max(0, last.offsetTop - 15)
+  }, [thread, turns.length, busy, trace, confirm, compact, sessions.selection])
   useLayoutEffect(() => {
     setConfirm(false)
     setApplyError(false)
     setWide(false)
     setEditing(false)
     setGraphProvider(undefined)
-  }, [context])
+  }, [thread])
   async function switchSession(id: string) {
     if (switching || applying) return
     if (id === 'overview' || id === selected && page.workspace) {
@@ -242,6 +253,7 @@ export default function AgentPanel(props: Props) {
     if (!ref) return
     const ctrl = new AbortController()
     lookup.current = ctrl
+    setOverride(id)
     setSwitching(true)
     try {
       const item = [...sessions.items, ...sessions.candidates].find(i => i.id === id)
@@ -258,12 +270,9 @@ export default function AgentPanel(props: Props) {
       if (!ctrl.signal.aborted) setSwitching(false)
     }
   }
-  function finish(turn: Turn) {
-    setTurns((prev) => [...prev.slice(-9), turn])
-  }
   async function send(q: string, quick = false) {
     const text = q.trim()
-    if (!text || busy || applying || readOnly || switching || runs.current.has(context)) return
+    if (!text || busy || applying || readOnly || switching || runs.current.has(thread)) return
     if (issue) sessions.remember(issue)
     if (!quick) setMessage('')
     setApplyError(false)
@@ -274,7 +283,7 @@ export default function AgentPanel(props: Props) {
     const conversational = !!model && !quick && (!graphRequest || graphProvider === provider)
     const plan = graphRequest || conversational ? [] : guidedPlan(text)
     const mode = conversational ? model : showcase ? '演示' : '快捷任务'
-    const request = { q: text, mode, trace: [], context }
+    const request = { q: text, mode, trace: [], context: thread }
     if (!graphRequest && !conversational && !plan.length) {
       finish({ ...request, answer: showcase
         ? '可以试试“分析当前 Issue”或“演练修复与验证”。'
@@ -282,7 +291,7 @@ export default function AgentPanel(props: Props) {
       return
     }
     const ctrl = new AbortController()
-    runs.current.set(context, ctrl)
+    runs.current.set(thread, ctrl)
     updateRun({ busy: text, trace: [] })
     const data: Findings = {}
     let steps: Trace[] = []
@@ -317,7 +326,7 @@ export default function AgentPanel(props: Props) {
         tools: contributionTools(focus, text, data, conversational ? provider : undefined),
         plan,
         signal: ctrl.signal,
-        history: modelHistory(turns, context, mode),
+        history: modelHistory(turns, thread, mode),
         decide: conversational
           ? async (history, tools, signal) => {
               const picked = data.ranked?.map((i) => [
@@ -367,13 +376,13 @@ export default function AgentPanel(props: Props) {
     } finally {
       if (!ctrl.signal.aborted) {
         updateRun({ busy: undefined })
-        runs.current.delete(context)
+        runs.current.delete(thread)
       }
     }
   }
   function stop() {
-    runs.current.get(context)?.abort()
-    runs.current.delete(context)
+    runs.current.get(thread)?.abort()
+    runs.current.delete(thread)
     updateRun({ busy: undefined, trace: [], result: undefined })
   }
   const { preview, ranked, next, search, source } = readOnly ? {} : current?.data ?? {}
@@ -413,13 +422,7 @@ export default function AgentPanel(props: Props) {
     }
     setCurrent(undefined)
     setConfirm(false)
-    setTurns((prev) =>
-      prev.map((t, k) =>
-        k === prev.length - 1
-          ? { ...t, trace: [...t.trace, { label: '已应用到本地工作区', state: 'done' }] }
-          : t,
-      ),
-    )
+    sessions.markApplied()
   }
   const actions = (small: boolean) => (
     <div className={small ? 'pi-quick' : 'pi-choices'}>
@@ -435,7 +438,7 @@ export default function AgentPanel(props: Props) {
   const content = (
     <div className="pi-layout">
       <PiShelf context={context} items={sessions.items} candidates={sessions.candidates}
-        waiting={new Set(runs.current.keys())} disabled={applying || switching}
+        waiting={new Set(Array.from(runs.current.keys(), key => chatKey(key)?.issue ?? key))} disabled={applying || switching}
         hide={sessions.hide} select={id => void switchSession(id)} />
       <div className="pi-chat">
       <div className="pi-head">
@@ -444,11 +447,11 @@ export default function AgentPanel(props: Props) {
         {conversation && <small className="pi-shared">已开启同步</small>}
         <button
           className="icon"
-          disabled={!!busy || applying || !turns.length}
+          disabled={!!busy || applying || switching || !turns.length}
           data-tip="清空当前对话"
           aria-label="清空当前对话"
           onClick={() => {
-            setTurns([])
+            sessions.clearThread()
             setCurrent(undefined)
             setMessage('')
           }}
@@ -475,10 +478,22 @@ export default function AgentPanel(props: Props) {
         <span>{issue.demo ? '演示 · ' : ''}{focus.workspace ? stages[note?.work?.step ?? 0] : '浏览中'}</span>
         <b data-tip={issue.title}>{issue.title}</b>
       </div>}
+      {context !== 'overview' && <PiThreads key={context} threads={sessions.threads} current={thread}
+        archive={sessions.deviceArchive} activity={activity} disabled={applying || switching}
+        select={pickThread} create={readOnly ? undefined : () => {
+          if (message && draftKey !== sessions.draftKey) {
+            try {
+              sessionStorage.setItem(sessions.draftKey, message)
+              sessionStorage.removeItem(draftKey)
+            } catch { /* Keep the original prompt if storage is full. */ }
+          }
+          sessions.startThread()
+          input.current?.focus({ preventScroll: true })
+        }} />}
       {editing && issue && <MemoryEditor key={context + memoryTarget} initial={memory} model={model} provider={memoryTarget}
         close={() => setEditing(false)} save={value => { sessions.saveMemory(value); setEditing(false) }} />}
       {switching && <div role="status" className="pi-status">正在打开 Issue…</div>}
-      {readOnly && <div role="status" className="pi-status">暂时无法核实 Issue。{turns.length ? '当前仅可查看历史。' : ''}
+      {readOnly && !switching && <div role="status" className="pi-status">暂时无法核实 Issue。{turns.length ? '当前仅可查看历史。' : ''}
         <button className="text-btn" disabled={switching} onClick={() => void switchSession(context)}>重试</button>
         <button className="text-btn" disabled={switching} onClick={() => setOverride(undefined)}>返回</button>
       </div>}
@@ -507,7 +522,7 @@ export default function AgentPanel(props: Props) {
                   className="text-btn"
                   disabled={!!busy || applying}
                   onClick={() => send(t.q)}
-                  hidden={!!t.context && t.context !== context}
+                  hidden={!!t.context && t.context !== thread}
                 >
                   重试
                 </button>

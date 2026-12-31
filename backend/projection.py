@@ -10,6 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 REPO = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?/[a-zA-Z0-9_.-]{1,100}"
 ISSUE_ID = re.compile(rf"(?:demo:)?{REPO}#[1-9][0-9]{{0,10}}")
+# An Issue key without a suffix is its original conversation. Further pages
+# use separate versioned records so continuing a chat never evicts older turns.
+CHAT_ID = re.compile(rf"(?P<thread>overview|{ISSUE_ID.pattern}(?:~[a-f0-9]{{24}})?)(?::p[1-9][0-9]{{0,3}})?")
 Number = Annotated[int, Field(gt=0, le=99_999_999_999)]
 Name = Annotated[str, Field(max_length=200)]
 Coverage = Literal["complete", "limited", "unavailable"]
@@ -189,8 +192,8 @@ class Change(Schema):
     def validate_projection(self) -> Self:
         if self.kind == "profile":
             valid_key = self.key == "preferences"
-        elif self.kind == "conversation" and self.key == "overview":
-            valid_key = True
+        elif self.kind == "conversation":
+            valid_key = self.key == self.key.lower() and CHAT_ID.fullmatch(self.key)
         else:
             valid_key = self.key == self.key.lower() and ISSUE_ID.fullmatch(self.key)
         if not valid_key:
@@ -198,6 +201,10 @@ class Change(Schema):
         if self.value is not None:
             schema = {"profile": Profile, "conversation": Conversation, "note": Note}[self.kind]
             record = schema.model_validate(self.value)
+            if isinstance(record, Conversation) and ("~" in self.key or valid_key["thread"] != self.key):
+                thread = valid_key["thread"]
+                if any(turn.context != thread for turn in record.turns):
+                    raise ValueError("conversation context")
             if isinstance(record, Note):
                 issue = record.issue
                 key = ("demo:" if issue.demo else "") + f"{issue.repo.lower()}#{issue.number}"

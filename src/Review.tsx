@@ -123,6 +123,7 @@ export function Review({
   toast,
   refresh,
   refreshing,
+  evidenceFailure,
   onStatus,
 }: {
   issue: Issue
@@ -132,6 +133,7 @@ export function Review({
   toast: (message: string) => void
   refresh?: () => void
   refreshing?: boolean
+  evidenceFailure?: string
   onStatus: StatusListener
 }) {
   const [source, setSource] = useState(0)
@@ -182,7 +184,7 @@ export function Review({
             )}
             <span className="progress">已核对 {checks.length} / 3</span>
           </header>
-          {notice && <p role="alert" className="pr-alert">{notice}</p>}
+          {notice && <p role="alert" className="pr-alert">{notice} {evidenceFailure}</p>}
           <div className="evidence-list">
             {headings.map((s, i) => (
               <section key={s} className={source === i ? 'expanded' : ''}>

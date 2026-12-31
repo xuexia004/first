@@ -343,7 +343,7 @@ function SyncSettings({
         <span>
           <strong>在此设备同步 Pi 对话</strong>
           <span>
-            账号会话保留最近 10 轮问答。浏览器里的旧聊天不会上传，关闭后账号记录仍保留。
+            每条 Issue 可建立多条会话，问答会分段保存。本机旧聊天不会上传，关闭同步后账号记录仍保留。
           </span>
         </span>
         <input

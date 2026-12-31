@@ -51,6 +51,50 @@ class LocalWorkspace(unittest.TestCase):
         self.assertEqual(params["client_id"], ["test-client"])
         self.assertNotIn("fixture-only", redirect.headers["location"])
 
+    def test_two_local_chats_can_run_beside_a_checklist_but_not_a_third(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier, Event
+        import server
+
+        client = self.client()
+        ready = Barrier(3, timeout=10)
+        release = Event()
+
+        def answer(data):
+            ready.wait()
+            release.wait(10)
+            return {"text": "done"}
+
+        with patch("assistant_local.chat", side_effect=answer), server.MODEL_SLOT, ThreadPoolExecutor(2) as pool:
+            tasks = [pool.submit(client.post, "/api/agent", json={}) for _ in range(2)]
+            try:
+                ready.wait()
+                self.assertEqual(client.post("/api/agent", json={}).status_code, 429)
+            finally:
+                release.set()
+            self.assertEqual([t.result().status_code for t in tasks], [200, 200])
+
+    def test_issue_chat_pages_are_independent_and_cannot_be_note_keys(self):
+        client = self.client()
+        client.post(REGISTER, json={"username": "ThreadTester", "password": "sample-passphrase"})
+        headers = {"X-CSRF-Token": client.get("/api/session").json()["csrf"]}
+        root = "owner/project#13"
+        thread = root + "~" + "a" * 24
+
+        def put(key, context, kind="conversation"):
+            turns = [dict(q="question", answer="answer", mode="api", context=context)]
+            change = dict(key=key, kind=kind, version=0, value=dict(turns=turns) if kind == "conversation" else None)
+            return client.put("/api/sync", headers=headers, json=change).status_code
+
+        for key, context in [(root, root), (thread, thread), (thread + ":p1", thread), (root + ":p1", root),
+                             ("overview:p1", "overview")]:
+            self.assertEqual(put(key, context), 200)
+        self.assertEqual(put(thread, thread, "note"), 422)
+        for key in [thread + ":p2", thread + ":p0", thread + ":p10000", root + "~oops", thread.upper()]:
+            self.assertEqual(put(key, root), 422)
+        rows = client.get("/api/sync", headers=headers).json()["records"]
+        self.assertEqual(len([r for r in rows if r["kind"] == "conversation"]), 5)
+
     def test_restart_login_conflicts_and_isolation(self):
         user = {"username": "Alice", "password": "sample-passphrase"}
         a = self.client()

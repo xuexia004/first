@@ -203,6 +203,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   const [folded, fold] = useLocal('fold-board', false)
   const [agentOpen, setAgentOpen] = useState(false)
   const [opening, setOpening] = useState('')
+  const [evidenceFailure, setEvidenceFailure] = useState<{ id: string; reason: string }>()
   const pending = useRef<AbortController | null>(null)
   const [notice, setNotice] = useState('')
   const data = useAccountData(account.session)
@@ -546,13 +547,16 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
         }
         target = i
         checked = true
+        setEvidenceFailure(undefined)
       } catch (err) {
         if (controller.signal.aborted) return false
+        const reason = err instanceof Error && err.name !== 'TimeoutError' ? err.message : '请求超时，请稍后重试。'
+        setEvidenceFailure({ id: issueId(target), reason })
         if (known?.work) onStatus(target)
         if (!reload && target.pending && !change) {
           toast('核实暂不可用，已打开原文。提交前请刷新证据。')
         } else {
-          toast(err instanceof Error ? err.message : '核实失败，请重试。')
+          toast(reason)
           return false
         }
       } finally {
@@ -866,6 +870,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             stale={sync.stale === issueId(review) || conflict?.id === issueId(review)}
             refresh={() => showReview(review, undefined, true)}
             refreshing={opening === issueId(review)}
+            evidenceFailure={evidenceFailure?.id === issueId(review) ? evidenceFailure.reason : undefined}
             issue={review}
             back={() => {
               const depth = history.state?.fromList

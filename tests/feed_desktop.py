@@ -188,6 +188,16 @@ def exercise(page, offline):
     expect(original).to_contain_text("End of report.")
     expect(page.locator("#related a")).to_have_attribute("href", repo_url + "/pull/72")
 
+    # Keep the true reason visible inside the Issue even after a toast is gone.
+    page.route("**/api/evidence?*", lambda route: route.fulfill(
+        status=429, headers={"Retry-After": "72"}, json={"error": "limited"}), times=1)
+    button("刷新证据").click()
+    alert = page.locator(".evidence [role=alert]")
+    expect(alert).to_contain_text("GitHub 请求受限")
+    expect(alert).to_contain_text("后可重试")
+    button("刷新证据").click()
+    expect(alert).to_have_count(0)
+
     events = page.locator("#thread ol > li")
     expect(events).to_have_count(3)
     expect(events.first).to_contain_text("添加标签 good first issue")

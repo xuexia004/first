@@ -56,12 +56,14 @@ textarea::placeholder {
 .space-opt input:focus-visible,
 .pr-pad input:focus-visible,
 .input:focus-within,
+.pi-history label:has(input:focus-visible),
 .pi-base form:has(textarea:focus-visible),
 .picker.picker:has(:focus-visible) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 .input input:focus-visible,
+.pi-history input:focus-visible,
 .pi-base textarea:focus-visible { outline: none; }
 .issue:focus-visible,
 .source-lines button:focus-visible,

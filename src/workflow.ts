@@ -191,7 +191,14 @@ export async function api<T>(path: string, body?: object, signal?: AbortSignal):
   const data = await response.json().catch(() => {
     throw Error('服务暂时无法响应，请稍后重试。')
   })
-  if (!response.ok) throw Error(data.error || '请求失败，请重试。')
+  if (!response.ok) {
+    const retry = Number(response.headers.get('Retry-After'))
+    if (response.status === 429 && path.startsWith('evidence?') && Number.isSafeInteger(retry) && retry > 0 && retry <= 86400) {
+      const after = new Date(Date.now() + retry * 1000)
+      throw Error('GitHub 请求受限，预计 ' + after.toLocaleTimeString('zh-CN', { hour12: false }) + ' 后可重试。')
+    }
+    throw Error(data.error || '请求失败，请重试。')
+  }
   return data as T
 }
 

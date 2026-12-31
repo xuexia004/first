@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Archive, ArchiveRestore, Check, Compass, LoaderCircle, PanelLeftOpen, Plus, Search, X } from 'lucide-react'
-import { sessionRef, typedIssue, type Memory, type SessionItem } from './piSessions'
+import { Archive, ArchiveRestore, Check, ChevronDown, Compass, History, LoaderCircle, PanelLeftOpen, Plus, Search, X } from 'lucide-react'
+import { chatKey, sessionRef, typedIssue, type Memory, type SessionItem, type Thread } from './piSessions'
 
 type Props = {
   context: string
@@ -122,6 +122,113 @@ export function PiShelf({ context, items, candidates, waiting, disabled, select,
       </div>
     </div>}
   </>
+}
+
+type ThreadProps = {
+  threads: Thread[]
+  current: string
+  activity: Record<string, { busy?: string }>
+  disabled: boolean
+  select: (id: string, index?: number) => void
+  create?: () => void
+  archive: () => Thread[]
+}
+
+export function PiThreads({ threads, current, activity, disabled, select, create, archive }: ThreadProps) {
+  const [open, show] = useState(false)
+  const [search, query] = useState('')
+  const [device, setDevice] = useState<Thread[]>([])
+  const [preview, view] = useState<Thread>()
+  const host = useRef<HTMLDivElement>(null)
+  const back = useRef<HTMLButtonElement>(null)
+  const field = useRef<HTMLInputElement>(null)
+  const issue = chatKey(current)?.issue
+  const rows = [...threads]
+  for (const [id, run] of Object.entries(activity)) {
+    if (run.busy && chatKey(id)?.issue === issue && !rows.some(r => r.id === id))
+      rows.unshift({ id, title: run.busy, turns: [] })
+  }
+  const active = rows.find(row => row.id === current)
+  const name = (row: Thread) => (!row.turns.length && activity[row.id]?.busy) || row.title
+  const term = search.trim().toLowerCase()
+  function dismiss() {
+    show(false)
+    query('')
+    view(undefined)
+    setDevice([])
+  }
+  useEffect(() => {
+    if (!open) return
+    field.current?.focus()
+    function outside(e: Event) {
+      if (!host.current?.contains(e.target as Node)) dismiss()
+    }
+    function escape(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.isComposing) return
+      e.preventDefault()
+      e.stopPropagation()
+      dismiss()
+      back.current?.focus()
+    }
+    window.addEventListener('keydown', escape, true)
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('focusin', outside, true)
+    return () => {
+      window.removeEventListener('keydown', escape, true)
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('focusin', outside, true)
+    }
+  }, [open])
+  function match(row: Thread, local: boolean) {
+    const title = local ? row.title : name(row)
+    const hit = term ? row.turns.findIndex(t => (t.q + '\n' + t.answer).toLowerCase().includes(term)) : -1
+    if (term && hit < 0 && !title.toLowerCase().includes(term)) return null
+    const running = !local && activity[row.id]?.busy
+    const selected = !local && current === row.id
+    const last = row.turns.at(-1)
+    const summary = hit < 0 ? last?.answer : row.turns[hit].q
+    return <button key={(local ? 'local:' : '') + row.id} className="pi-thread" aria-current={selected ? 'true' : undefined}
+      onClick={() => {
+        if (local) { view(row); return }
+        dismiss()
+        select(row.id, hit >= 0 ? hit : undefined)
+      }}>
+      <b>{title}</b>
+      <small>{running ? '回复中' : (selected ? '当前 · ' : '') + row.turns.length + ' 轮'}</small>
+      <span>{hit >= 0 ? '第 ' + (hit + 1) + ' 轮 · ' : ''}{running || summary || '尚无消息'}</span>
+    </button>
+  }
+  const chats = open && rows.map(row => match(row, false)).filter(Boolean)
+  const privateRows = open && device.map(row => match(row, true)).filter(Boolean)
+  return <div className="pi-threads" ref={host}>
+    <button className="pi-history-toggle" ref={back} aria-label="历史会话" aria-expanded={open} disabled={disabled}
+      onClick={() => {
+        if (open) dismiss()
+        else { setDevice(archive()); show(true) }
+      }}>
+      <History size={15} />历史会话 <small>{rows.length}</small><ChevronDown size={13} />
+    </button>
+    {active && name(active) !== '新会话' && <span className="pi-current" data-tip={name(active)}>{name(active)}</span>}
+    {create && <button className="pi-new" disabled={disabled} onClick={() => { dismiss(); create() }}>
+      <Plus size={15} />新会话
+    </button>}
+    {open && <div className="pi-history" role="dialog" aria-label="当前 Issue 的会话">
+      <label><Search size={15} />
+        <input ref={field} type="search" aria-label="搜索历史消息" placeholder="搜索本 Issue 的问题和回答"
+          value={search} onChange={e => { query(e.target.value); view(undefined) }} />
+      </label>
+      <div className="pi-directory-list" key={preview?.id}>
+        {preview ? <>
+          <button className="text-btn" onClick={() => { view(undefined); field.current?.focus() }}>返回会话列表</button>
+          {preview.turns.map((t,i) => <div key={i} className="pi-local-turn"><b>{t.q}</b><p>{t.answer}</p></div>)}
+        </> : <>
+          {chats}
+          {privateRows && privateRows.length > 0 && <><h3>仅在本机 · 只读</h3>{privateRows}</>}
+          {chats && !chats.length && privateRows && !privateRows.length && <p>未找到相关消息</p>}
+        </>}
+      </div>
+    </div>}
+  </div>
 }
 
 export function MemoryEditor({ initial, provider, model, save, close }: {
