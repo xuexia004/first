@@ -2,6 +2,8 @@
 
 import base64
 import re
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import PurePosixPath
 from urllib.parse import quote
 
@@ -250,7 +252,84 @@ def branch_pr(client, repo, fork, branch, base):
     return {"sha": sha, "number": matches[0] if matches else None}
 
 
-def pull_request(client, repo, number):
+FEEDBACK_PATHS = {
+    "issue": "issues/{}/comments",
+    "reply": "issues/{}/comments",  # PR conversation, distinct from review threads
+    "review": "pulls/{}/reviews",
+    "inline": "pulls/{}/comments",
+}
+
+
+def _feedback_item(row, source):
+    if source == "review" and row["state"] == "PENDING":
+        return None
+    user = row.get("user") or {}
+    author = user.get("login") or "ghost"
+    posted = row["submitted_at" if source == "review" else "created_at"]
+    updated = row.get("updated_at") or posted
+    for value in (posted, updated):
+        if not datetime.fromisoformat(value).tzinfo:
+            raise ValueError("timestamp")
+    if type(row["id"]) is not int or not 0 < row["id"] < 2**53:
+        raise ValueError("id")
+    body = re.sub(r"<!--.*?(?:-->|$)", "", row.get("body") or "", flags=re.S).strip()
+    item = {
+        "id": row["id"], "author": author,
+        "bot": user.get("type") == "Bot" or author.lower().endswith("[bot]"),
+        "association": row.get("author_association") or "NONE",
+        "createdAt": posted, "updatedAt": updated,
+        "body": body[:12000], "truncated": len(body) > 12000,
+    }
+    if source == "review":
+        item["state"] = row["state"]
+    if source == "inline":
+        item.update(path=row["path"], line=row.get("line"), originalLine=row.get("original_line"),
+                    parent=row.get("in_reply_to_id"), reviewId=row.get("pull_request_review_id"))
+    return item
+
+
+def feedback_page(client, repo, number, source, page):
+    """Load both ends of a long discussion without polling every page in between."""
+    prefix = f"/repos/{repo}/" + FEEDBACK_PATHS[source].format(number) + "?per_page=100&page="
+
+    def read(n):
+        path = prefix + str(n)
+        rows, more = client.get(path)
+        if not isinstance(rows, list):
+            raise ScanError(502, "GitHub 返回的讨论数据不完整。")
+        items = [_feedback_item(row, source) for row in rows]
+        return [item for item in items if item], more, getattr(client, "last_pages", {}).get(path)
+
+    items, more, last = read(page)
+    result = {"items": items, "more": more}
+    if page == 1 and more and last and last > 1:
+        try:
+            recent, later, _ = read(last)
+            if not later:
+                result.update(items=items + recent, more=last > 2, last=last)
+        except (ScanError, AttributeError, KeyError, TypeError, ValueError):
+            # The first page remains useful. The UI indicates incomplete coverage.
+            pass
+    return result
+
+
+def _feedback(client, repo, issue, number, data):
+    def load(source):
+        # Skip two expensive requests when GitHub explicitly reports no comments.
+        count = {"reply": "comments", "inline": "review_comments"}.get(source)
+        if count and data.get(count) == 0:
+            return {"items": [], "more": False}
+        try:
+            return feedback_page(client, repo, issue if source == "issue" else number, source, 1)
+        except (ScanError, KeyError, TypeError, ValueError, AttributeError):
+            return None  # Unknown and empty have different display and cache semantics.
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        parts = dict(zip(FEEDBACK_PATHS, pool.map(load, FEEDBACK_PATHS)))
+    return {"issue": issue, "parts": parts}
+
+
+def pull_request(client, repo, number, issue=None):
     data, _ = client.get(f"/repos/{repo}/pulls/{number}")
     state = data["state"]
     if state not in ("open", "closed") or data["number"] != number:
@@ -259,12 +338,16 @@ def pull_request(client, repo, number):
         state = "merged"
     elif state == "open" and data.get("draft"):
         state = "draft"
-    return {
+    status = {
         "number": number,
         "title": data["title"],
         "url": f"https://github.com/{repo}/pull/{number}",
         "state": state,
         "updatedAt": data["updated_at"],
         "comments": data["comments"] + data.get("review_comments", 0),
-        "reviews": recent_reviews(client, repo, number),
     }
+    if issue is None:
+        status["reviews"] = recent_reviews(client, repo, number)
+    else:
+        status["feedback"] = _feedback(client, repo, issue, number, data)
+    return status

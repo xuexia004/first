@@ -85,6 +85,8 @@ class GitHub:
         self.limited = threading.Event()
         self.limit_notice = rate_message({})
         self.retry_after = 0
+        self.last_pages = {}
+        self.retry_transport = False
 
     def _limit(self, bucket, headers):
         self.retry_after = rate_delay(headers)
@@ -95,6 +97,19 @@ class GitHub:
         self.limited.set()
 
     def get(self, path):
+        try:
+            return self._get_once(path)
+        except ScanError as exc:
+            # One bounded retry for a dropped connection on a feedback read.
+            # Never repeat HTTP rejections, rate limits or malformed payloads.
+            reason = exc.__cause__
+            if (not self.retry_transport or self.limited.is_set() or exc.status not in (502, 504) or
+                    isinstance(reason, HTTPError) or not isinstance(reason, (HTTPException, OSError)) or
+                    self.deadline - time.monotonic() < 2):
+                raise
+        return self._get_once(path)
+
+    def _get_once(self, path):
         remaining = self.deadline - time.monotonic()
         if remaining <= 0:
             raise ScanError(504, "GitHub 请求超时，请稍后重试。")
@@ -118,7 +133,15 @@ class GitHub:
         try:
             with build_opener(NoRedirect()).open(request, timeout=min(7, remaining)) as response:
                 data = json.loads(response.read(8 * 1024 * 1024))
-                has_next = 'rel="next"' in response.headers.get("Link", "")
+                links = response.headers.get("Link", "")
+                has_next = 'rel="next"' in links
+                # GitHub lists reviews oldest first. Only use the page number,
+                # never follow a response-supplied host or path.
+                for url, rel in re.findall(r'<([^>]+)>;\s*rel="([^"]+)"', links):
+                    if rel == "last":
+                        value = parse_qs(urlsplit(url).query).get("page", [""])[0]
+                        if re.fullmatch(r"[1-9][0-9]{0,5}", value):
+                            self.last_pages[path] = int(value)
                 if response.headers.get("X-RateLimit-Remaining") == "0":
                     self._limit(bucket, response.headers)
                 return data, has_next
@@ -271,7 +294,8 @@ def scan(repo, *, quick=False):
     return {"issues": issues, "scannedAt": datetime.now(timezone.utc).isoformat()}
 
 
-def investigate(kind, repo, *, number=None, ref="", path="", fork="", branch="", base=""):
+def investigate(kind, repo, *, number=None, ref="", path="", fork="", branch="", base="",
+                issue=None, source="", page=None):
     """Shared, read-only API for the browser and MCP clients."""
     if not valid_repo(repo):
         raise ScanError(400, "请按 owner/repo 格式输入 GitHub 仓库名。")
@@ -286,7 +310,15 @@ def investigate(kind, repo, *, number=None, ref="", path="", fork="", branch="",
                 or any(not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,199}", value)
                        or ".." in value or "//" in value or value.endswith("/") for value in (branch, base))):
             raise ScanError(400, "请核对 Fork 名称和分支名。")
-    elif kind in ("context", "pr"):
+    elif kind in ("context", "pr", "feedback"):
+        if issue is not None:
+            if kind != "pr" or not re.fullmatch(r"[1-9][0-9]{0,9}", str(issue)) or str(issue) == str(number):
+                raise ScanError(400, "请提供同一仓库中不同的 Issue 和 PR 编号。")
+            issue = int(issue)
+        if kind == "feedback":
+            if source not in investigation.FEEDBACK_PATHS or not re.fullmatch(r"[1-9][0-9]{0,5}", str(page)):
+                raise ScanError(400, "请检查回复来源和页码。")
+            page = int(page)
         if ref and (kind != "context" or not isinstance(ref, str) or not investigation.SHA.fullmatch(ref)):
             raise ScanError(400, "请提供完整的 40 位提交 SHA。")
         if not re.fullmatch(r"[1-9][0-9]{0,9}", str(number)):
@@ -299,8 +331,9 @@ def investigate(kind, repo, *, number=None, ref="", path="", fork="", branch="",
         raise ScanError(429, "当前调查请求过多，请稍后重试。")
     try:
         client = GitHub()
+        client.retry_transport = kind in ("pr", "feedback")
         meta, _ = client.get(f"/repos/{repo}")
-        if meta["private"] or not valid_repo(meta["full_name"]):
+        if meta["private"] or not valid_repo(meta["full_name"]) or meta["full_name"].lower() != repo.lower():
             raise ScanError(404, "只能调查公开的 GitHub 仓库。")
         repo = meta["full_name"]
         if kind == "context":
@@ -311,7 +344,9 @@ def investigate(kind, repo, *, number=None, ref="", path="", fork="", branch="",
             return investigation.source_file(client, repo, ref, path)
         if kind == "branch-pr":
             return investigation.branch_pr(client, repo, fork, branch, base)
-        return investigation.pull_request(client, repo, number)
+        if kind == "feedback":
+            return investigation.feedback_page(client, repo, number, source, page)
+        return investigation.pull_request(client, repo, number, issue)
     except (KeyError, IndexError, ValueError, TypeError, AttributeError) as exc:
         raise ScanError(502, "GitHub 返回的数据不完整，请稍后重试。") from exc
     finally:
@@ -477,7 +512,7 @@ class Handler(BaseHTTPRequestHandler):
                 slot.release()
             self.send_json(status, result, delay)
             return
-        if request.path in ("/api/context", "/api/file", "/api/tree", "/api/pr", "/api/branch-pr"):
+        if request.path in ("/api/context", "/api/file", "/api/tree", "/api/pr", "/api/branch-pr", "/api/feedback"):
             if self.command != "GET":
                 self.send_json(405, {"error": "仅支持 GET 请求。"})
                 return
@@ -486,6 +521,10 @@ class Handler(BaseHTTPRequestHandler):
             keys = {"repo", "ref", "path"} if kind in ("file", "tree") else {"repo", "number"}
             if kind == "branch-pr":
                 keys = {"repo", "fork", "branch", "base"}
+            if kind == "feedback":
+                keys |= {"source", "page"}
+            if kind == "pr" and "issue" in params:
+                keys.add("issue")
             if kind == "context" and params.get("ref"):
                 keys.add("ref")
             if params.keys() != keys or any(len(values) != 1 for values in params.values()):

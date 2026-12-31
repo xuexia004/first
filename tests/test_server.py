@@ -168,6 +168,29 @@ class ScanTests(unittest.TestCase):
             server.GitHub().get("/repos/other/repo")
             self.assertEqual(request.call_count, 3)
 
+    def test_feedback_retries_a_dropped_connection_once_but_never_an_http_error(self):
+        client = server.GitHub()
+        client.retry_transport = True
+        path = "/repos/demo/tool/issues/1/comments?per_page=100&page=1"
+        with patch("server.build_opener") as opener:
+            request = opener.return_value.open
+            response = request.return_value
+            entered = response.__enter__.return_value
+            entered.headers = {"Link": '<https://example.invalid/?page=3>; rel="last", <x>; rel="next"'}
+            entered.read.return_value = b"[]"
+            dropped = server.URLError("TLS EOF")
+            request.side_effect = [dropped, response]
+            self.assertEqual(client.get(path), ([], True))
+            self.assertEqual(client.last_pages[path], 3)
+            self.assertEqual([call.args[0].full_url for call in request.call_args_list],
+                             ["https://api.github.com" + path] * 2)
+            for error, attempts in [(dropped, 2), (HTTPError("https://api.github.com", 403, "no", {}, None), 1)]:
+                request.reset_mock()
+                request.side_effect = error
+                with self.assertRaises(server.ScanError):
+                    client.get(path)
+                self.assertEqual(request.call_count, attempts)
+
     def test_rate_limit_stops_follow_up_requests(self):
         client = server.GitHub()
         with patch("server.build_opener") as opener:

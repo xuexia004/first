@@ -1,6 +1,9 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { ArrowUpRight, ClipboardCheck, Copy, GitPullRequest, RefreshCw, RotateCcw } from 'lucide-react'
-import { changeTracking, evidenceNotice, generatePR, prReminder, staleTracking, states, validTracking, type StageProps, type Tracked, type PRWork } from './workflow'
+import { changeTracking, evidenceNotice, generatePR, prReminder, staleTracking, states, type StageProps, type Tracked, type PRWork } from './workflow'
+import { Feedback } from './FeedbackPanel'
+import { statusOnly, type Feedback as FeedbackData } from './feedback'
+import { rememberFeedback, requestPR } from './feedbackStore'
 import { reviewDraft } from './prDraft'
 import { Select } from './SelectMenu'
 import { ForkBranch } from './ForkBranch'
@@ -8,18 +11,6 @@ import { ForkCleanup } from './ForkCleanup'
 import { PRChinese } from './PRChinese'
 import { issueId } from './model'
 import type { ActiveSession } from './cloudSync'
-
-type Review = {
-  id: number
-  author: string
-  bot: boolean
-  state: string
-  submittedAt: string
-  excerpt: string
-}
-const outcomes: Record<string, string> = {
-  COMMENTED: '已评论', APPROVED: '已批准', CHANGES_REQUESTED: '要求修改', DISMISSED: '评审已撤销',
-}
 
 function prNumber(value: string, repo: string) {
   const text = value.trim()
@@ -82,7 +73,6 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
   const [input, setInput] = useState('')
   const [error, setError] = useState('')
   const [request, setRequest] = useState<number | null>(null)
-  const [checked, setChecked] = useState<{ number: number; at: number; reviews?: Review[] | null }>()
   const lastAttempt = useRef<{ number: number; at: number } | null>(null)
 
   // Approval belongs to one visit, one set of evidence and one destination.
@@ -118,14 +108,15 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
   }
 
   // A response must merge with the latest edits, including notes typed while waiting.
-  const accept = useEffectEvent((result: Tracked & { reviews?: Review[] | null }, original?: number) => {
+  const accept = useEffectEvent((result: Tracked & { feedback?: FeedbackData }, at: number, original?: number) => {
     if (props.stale || tracked?.number !== original) return
-    const { reviews, ...data } = result
+    const data = statusOnly(result)
     if (staleTracking(tracked, data)) {
       setError('GitHub 返回旧状态，保留上次记录。')
       return
     }
-    setChecked({ number: data.number, at: Date.now(), reviews })
+    if (result.feedback) void rememberFeedback(issue, data.number, result.feedback, at)
+    else setError('已核实 PR 状态，暂时无法核实回复与评审。')
     const changed = !tracked || tracked.state !== data.state || tracked.comments !== data.comments
       || tracked.updatedAt !== data.updatedAt || tracked.title !== data.title
     if (changed) save(changeTracking(pr, data))
@@ -155,32 +146,24 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
   useEffect(() => {
     if (request === null || issue.demo) return
     const requestedNumber = request
-    lastAttempt.current = { number: request, at: Date.now() }
+    const at = Date.now()
+    lastAttempt.current = { number: request, at }
     const original = tracked?.number
     const controller = new AbortController()
-    const params = new URLSearchParams({ repo: issue.repo, number: String(request) })
     async function lookup() {
       try {
-        const res = await fetch('/api/pr?' + params, {
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]),
-          cache: 'no-store',
-        })
-        const data = await res.json()
-        if (controller.signal.aborted) return
-        if (!res.ok || !validTracking(data, issue.repo, requestedNumber)) {
-          setError(data?.error || '未能核实这条 PR，请检查编号。')
-          return
-        }
-        accept(data, original)
-      } catch {
-        if (!controller.signal.aborted) setError('无法读取 PR，请稍后重试。')
+        const data = await requestPR(issue, requestedNumber, controller.signal)
+        if (!controller.signal.aborted) accept(data, at, original)
+      } catch (err) {
+        if (!controller.signal.aborted) setError(err instanceof Error && ['Error', 'RateLimitError'].includes(err.name)
+          ? err.message : '无法读取 PR，保留上次记录，请稍后重试。')
       } finally {
         if (!controller.signal.aborted) setRequest(null)
       }
     }
     void lookup()
     return () => controller.abort()
-  }, [request, issue.demo, issue.repo])
+  }, [request, issue.demo, issue.repo, issue.number])
 
   const contentReady = ready && !reviewBlocked && !!title.trim() && !!body.trim()
   const validFork = /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(fork) && !fork.includes('--')
@@ -473,20 +456,7 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
                     {tracked.comments} 条评论 · 更新于{' '}
                     {new Date(tracked.updatedAt).toLocaleString('zh-CN')}
                   </p>
-                  {!issue.demo && checked?.number === tracked.number && <>
-                    <p>上次核对 {new Date(checked.at).toLocaleTimeString('zh-CN')}
-                      {tracked.state !== 'merged' && ' · 页面可见时每 5 分钟更新'}</p>
-                    {checked.reviews === null && <p>未能完整读取评审，请在 GitHub 查看。</p>}
-                    {checked.reviews?.map(review => (
-                      <div className="pr-review" key={review.id}>
-                        <a href={tracked.url + '#pullrequestreview-' + review.id} target="_blank" rel="noreferrer">
-                          {review.bot ? '最近自动评审' : '最近人工评审'} · {outcomes[review.state] ?? review.state}
-                        </a>
-                        <p>{review.author} · {new Date(review.submittedAt).toLocaleString('zh-CN')}</p>
-                        {review.excerpt && <p dir="auto">{review.excerpt}</p>}
-                      </div>
-                    ))}
-                  </>}
+                  {!issue.demo && tracked.state !== 'merged' && <p>页面可见时每 5 分钟更新</p>}
                 </div>
                 <div className="pr-line">
                   {issue.demo ? (
@@ -525,7 +495,6 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
                       setError('')
                       setApproved(false)
                       lastAttempt.current = null
-                      setChecked(undefined)
                       save(issue.demo ? { tracked: undefined } : changeTracking(pr))
                       toast('已解除关联，保留跟进备忘。')
                     }}
@@ -533,6 +502,7 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
                     {issue.demo ? '重置模拟' : '解除关联'}
                   </button>
                 </div>
+                {!issue.demo && <Feedback key={tracked.number} issue={issue} pr={tracked.number} busy={!!request} />}
                 {!issue.demo && props.cleanupSession && (
                   <ForkCleanup key={tracked.number} session={props.cleanupSession} task={issueId(issue)}
                     number={tracked.number} open={tracked.state === 'open' || tracked.state === 'draft'} />

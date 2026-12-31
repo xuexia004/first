@@ -219,6 +219,7 @@ def create_app(local_dir=None):
     @app.get("/api/file")
     @app.get("/api/tree")
     @app.get("/api/pr")
+    @app.get("/api/feedback")
     @app.get("/api/branch-pr")
     def investigate(request: Request):
         kind = request.scope["route"].path.removeprefix("/api/")
@@ -229,6 +230,10 @@ def create_app(local_dir=None):
             keys.add("quick")
         if kind == "branch-pr":
             keys = {"repo", "fork", "branch", "base"}
+        if kind == "feedback":
+            keys |= {"source", "page"}
+        if kind == "pr" and "issue" in params:
+            keys.add("issue")
         if kind == "context" and params.get("ref"):
             keys.add("ref")
         if set(params) != keys or len(params.multi_items()) != len(keys):

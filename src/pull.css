@@ -182,12 +182,6 @@
 .pr-record p {
   margin-top: 3px;
 }
-.pr-review {
-  border-left: 2px solid var(--line);
-  padding-left: 12px;
-  margin-top: 14px;
-  font-size: 14px;
-}
 .pr-heading .pr-status {
   padding: 3px 10px;
   border-radius: 20px;

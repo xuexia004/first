@@ -44,6 +44,11 @@ class DesktopRoutes(unittest.TestCase):
 
     def test_legacy_routes(self):
         with patch("server.investigate", return_value={"ok": True}) as investigate:
+            self.assertTrue(self.client.get("/api/pr?repo=a/b&number=11&issue=3").json()["ok"])
+            investigate.assert_called_once_with("pr", repo="a/b", number="11", issue="3")
+            self.assertTrue(self.client.get("/api/feedback?repo=a/b&number=11&source=inline&page=2").json()["ok"])
+            self.assertEqual(self.client.get("/api/pr?repo=a/b&number=11&issue=3&issue=4").status_code, 400)
+        with patch("server.investigate", return_value={"ok": True}) as investigate:
             self.assertTrue(self.client.get("/api/pr?repo=a/b&number=11").json()["ok"])
             investigate.assert_called_once_with("pr", repo="a/b", number="11")
         with patch("server.scan", return_value={"total": 13}) as scan:

@@ -49,7 +49,7 @@ import type { Issue } from './types'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/newsreader'
 import { GitHubSearch } from './GitHubSearch'
-import { api, evidenceChanged, invalidateEvidence, type StatusListener } from './workflow'
+import { api, evidenceChanged, invalidateEvidence, staleTracking, type StatusListener } from './workflow'
 import type { SearchResult } from './search'
 import type { TrendOptions } from './Trends'
 import { useStarCounts, type StarRange } from './StarFilter'
@@ -911,6 +911,16 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           <Records
             notes={notes}
             open={showReview}
+            onStatus={(i, status) => setNotes(prev => {
+              const key = issueId(i), note = prev[key], pr = note?.work?.pr
+              const current = pr?.tracked
+              if (!current || current.number !== status.number || staleTracking(current, status) ||
+                (current.state === status.state && current.comments === status.comments &&
+                  current.updatedAt === status.updatedAt && current.title === status.title)) return prev
+              // A background check must not unarchive a task, reset evidence,
+              // reorder the list or count as a day of contribution activity.
+              return { ...prev, [key]: { ...note, work: { ...note.work, pr: { ...pr, tracked: status } } } }
+            })}
             remove={(i) => update(i, { work: undefined, verified: undefined })}
             exit={() => navigate('discover')}
           />

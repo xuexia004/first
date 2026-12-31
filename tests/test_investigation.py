@@ -194,6 +194,87 @@ class InvestigationTests(unittest.TestCase):
         with patch.object(client, "get", side_effect=[([human], True), server.ScanError(429, "limit")]):
             self.assertIsNone(server.investigation.recent_reviews(client, REPO, 2))
 
+    def test_issue_and_pr_discussions_are_distinct_and_include_all_submitted_reviews(self):
+        when = "2026-03-03T12:00:00Z"
+        def get(path):
+            if path == "/repos/demo/tool":
+                return META, False
+            if path == "/repos/demo/tool/pulls/2":
+                return dict(number=2, state="closed", merged=False, title="PR", updated_at=when,
+                            comments=1, review_comments=2), False
+            pages = {
+                "/repos/demo/tool/issues/1/comments": [dict(id=1, body="On the Issue")],
+                "/repos/demo/tool/issues/2/comments": [dict(id=2, body="Landed on main", author_association="OWNER")],
+                "/repos/demo/tool/pulls/2/reviews": [
+                    dict(id=1, state="CHANGES_REQUESTED", submitted_at=when, body="Fix this"),
+                    dict(id=2, state="APPROVED", submitted_at=when, body=None),
+                    dict(id=3, state="PENDING", body="private"),
+                    dict(id=4, state="COMMENTED", submitted_at=when, body="<!--hidden-->OK", user={"type": "Bot"}),
+                ],
+                "/repos/demo/tool/pulls/2/comments": [
+                    dict(id=5, body="Bug", path="a.py", original_line=8, line=None),
+                    dict(id=6, body="Fixed", path="a.py", line=9, in_reply_to_id=5, pull_request_review_id=2),
+                ],
+            }
+            values = pages[path.removesuffix("?per_page=100&page=1")]
+            return [dict(created_at=when, user={"login": "x"}, html_url="javascript:bad") | v for v in values], False
+
+        with patch.object(server.GitHub, "get", side_effect=get):
+            code, payload = self.request("/api/pr?repo=demo/tool&number=2&issue=1")
+            self.assertEqual(code, 200)
+            self.assertEqual(payload["state"], "closed")
+            self.assertEqual(payload["comments"], 3)
+            parts = payload["feedback"]["parts"]
+            self.assertNotIn("javascript:", str(parts))
+            self.assertEqual(parts["issue"]["items"][0]["body"], "On the Issue")
+            self.assertEqual(parts["reply"]["items"][0]["association"], "OWNER")
+            self.assertEqual([r["id"] for r in parts["review"]["items"]], [1, 2, 4])
+            self.assertTrue(parts["review"]["items"][-1]["bot"])
+            self.assertEqual(parts["review"]["items"][-1]["body"], "OK")
+            first, child = parts["inline"]["items"]
+            self.assertEqual((first["originalLine"], child["parent"], child["reviewId"]), (8, 5, 2))
+
+    def test_partial_feedback_and_long_threads(self):
+        first = "/repos/demo/tool/issues/1/comments?per_page=100&page="
+        def page(n):
+            return [dict(id=n, created_at="2026-03-03T12:00:00Z", body="x" * 13000)], n < 3
+        client = server.GitHub()
+        client.last_pages[first + "1"] = 3
+        with patch.object(client, "get", side_effect=[page(1), page(3)]) as get:
+            data = server.investigation.feedback_page(client, REPO, 1, "issue", 1)
+        self.assertEqual([m["id"] for m in data["items"]], [1, 3])
+        self.assertTrue(data["more"] and data["items"][0]["truncated"])
+        self.assertEqual(get.call_args.args[0], first + "3")
+        with patch.object(server.GitHub, "get", side_effect=[(META, False), page(2)]) as get:
+            code, data = self.request("/api/feedback?repo=demo/tool&number=1&source=issue&page=2")
+        self.assertEqual(code, 200)
+        self.assertEqual(get.call_args.args[0], first + "2")
+        self.assertEqual(data["items"][0]["id"], 2)
+        def lookup(path):
+            if path == "/repos/demo/tool":
+                return META, False
+            if path.endswith("/pulls/2"):
+                return dict(number=2, state="open", comments=0, review_comments=0, title="PR",
+                            updated_at="2026-03-03T12:00:00Z"), False
+            if "/reviews?" in path:
+                raise server.ScanError(429, "limit")
+            return [], False
+        with patch.object(server.GitHub, "get", side_effect=lookup) as get:
+            code, data = self.request("/api/pr?repo=demo/tool&number=2&issue=1")
+            self.assertEqual(get.call_count, 4)
+        self.assertEqual(code, 200)
+        self.assertIsNone(data["feedback"]["parts"]["review"])
+        self.assertEqual(data["feedback"]["parts"]["inline"]["items"], [])
+
+    def test_untrusted_feedback_parameters_are_rejected_before_fetch(self):
+        with patch.object(server.GitHub, "get") as get:
+            for query in ["pr?repo=demo/tool&number=2&issue=2", "pr?repo=demo/tool&number=2&issue=-1",
+                          "pr?repo=demo/tool&number=2&issue=1&issue=3",
+                          "feedback?repo=demo/tool&number=1&source=../files&page=1",
+                          "feedback?repo=demo/tool&number=1&source=inline&page=0"]:
+                self.assertEqual(self.request("/api/" + query)[0], 400)
+            get.assert_not_called()
+
     def test_post_validation_and_lab_dispatch(self):
         with patch("lab.run_lab", return_value={"ok": True}) as run:
             self.assertEqual(self.request("/api/lab", b"{}", "text/plain")[0], 415)
