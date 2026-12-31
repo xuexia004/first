@@ -126,6 +126,7 @@ def checkout(repo, task):
     stage.mkdir()
     try:
         _git(stage, "init", "--quiet", "--template=")
+        _git(stage, "config", "--local", "core.autocrlf", "false")
         _git(stage, "remote", "add", "origin", f"https://github.com/{task['repo']}.git")
         # Fetch only the immutable commit. Never pass a task-supplied URL or ref to a shell.
         _git(stage, "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "origin",
@@ -138,8 +139,28 @@ def checkout(repo, task):
         raise
 
 
-def _changes(repo):
-    records = _git(repo, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
+def _checkout_eol(repo):
+    # An existing checkout may rely on Git for Windows' system autocrlf.
+    # Read this scalar only. Status and staging still isolate hooks, external
+    # filters and all other system/global configuration through _git.
+    proc = subprocess.run(
+        ["git", "-c", "core.fsmonitor=false", "config", "--no-includes", "--get", "core.autocrlf"],
+        cwd=repo, env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+        capture_output=True, timeout=10)
+    value = proc.stdout.strip().lower()
+    if proc.returncode == 1:
+        return ()
+    if proc.returncode:
+        raise ValueError("无法核实检出的 Git 换行设置。")
+    if value in (b"true", b"yes", b"on", b"1", b""):
+        return ("-c", "core.autocrlf=true")
+    if value == b"input":
+        return ("-c", "core.autocrlf=input")
+    return ()
+
+
+def _changes(repo, eol):
+    records = _git(repo, *eol, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
     return [record[3:].decode() for record in records.split(b"\0") if record]
 
 
@@ -170,7 +191,8 @@ def _check_path(repo, name):
 
 def collect_patch(repo, task):
     check_repo(repo, task)
-    changed = set(_changes(repo))
+    eol = _checkout_eol(repo)
+    changed = set(_changes(repo, eol))
     if not 1 <= len(changed) <= 100:
         raise ValueError("需要 1 至 100 个变更文件。")
     if len(set(name.lower() for name in changed)) != len(changed):
@@ -192,8 +214,10 @@ def collect_patch(repo, task):
         alternates.write_bytes(_git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects"))
         _git(repo, "read-tree", "HEAD", index=index)
         # Keep the real staging area untouched, including partially staged changes.
-        _git(repo, "--literal-pathspecs", "add", "-A", "--", *sorted(changed), index=index)
-        diff = ("diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color")
+        _git(repo, *eol, "--literal-pathspecs", "add", "-A", "--", *sorted(changed), index=index)
+        # Even a cached diff can reuse a matching worktree file to read an
+        # indexed blob. Use the same conversion for both diff passes as add.
+        diff = (*eol, "diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color")
         paths = []
         for row in _git(repo, *diff, "--numstat", "-z", "HEAD", index=index).split(b"\0"):
             if row:
@@ -342,7 +366,7 @@ def main(argv=None):
             print("按任务中的提交检出公开仓库。", flush=True)
             checkout(repo, task)
         check_repo(repo, task)
-        if _changes(repo):
+        if _changes(repo, _checkout_eol(repo)):
             raise ValueError("工作区存在修改。请使用干净的检出，或用 --collect 收回已有修改。")
         print(f"正在本地运行 Codex，限时 {args.timeout} 秒。请保留此窗口。", flush=True)
         report = run_codex(repo, task, args.timeout)

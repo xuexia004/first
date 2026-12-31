@@ -56,6 +56,7 @@ class RunnerTests(unittest.TestCase):
         return json.loads(self.out.read_text(encoding="utf-8"))
 
     def test_collect_partial_staging_add_delete_no_final_newline(self):
+        self.git("config", "core.autocrlf", "false")
         self.code.write_bytes(b"print(1)")
         self.git("add", "--", "code.py")
         self.code.write_bytes(b"print(2)")
@@ -83,6 +84,32 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(before, self.git("diff", "--cached"))
         self.assertEqual(objects, self.git("count-objects", "-v"))
         self.assertEqual(self.code.read_bytes(), b"print(2)")
+
+    def test_collect_respects_checkout_line_endings_without_inheriting_filters(self):
+        # Git for Windows defaults to this at system level, outside .git/config.
+        self.enterContext(patch.dict(os.environ, HOME=str(self.home), XDG_CONFIG_HOME=str(self.home)))
+        (self.home / ".gitconfig").write_text(
+            '[core]\n\tautocrlf = true\n[filter "external"]\n\trequired = true\n', encoding="utf-8")
+        (self.repo / ".gitattributes").write_bytes(b"*.py filter=external\nraw.txt -text\n")
+        self.code.write_bytes(b"first\nold\nlast\n")
+        self.git("add", ".")
+        self.git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "lines")
+        self.task["baseSha"] = self.git("rev-parse", "HEAD").decode().strip()
+        self.source.write_text(json.dumps(self.task), encoding="utf-8")
+        self.code.write_bytes(b"first\r\nnew\r\nlast\r\n")
+        (self.repo / "raw.txt").write_bytes(b"verbatim\r\n")
+        for setting in ("true", "input", "false"):
+            with self.subTest(setting=setting):
+                if setting != "true":
+                    self.git("config", "core.autocrlf", setting)
+                data = self.run_task("--collect")
+                self.assertIn("+verbatim\r\n", data["patch"])
+                if setting == "false":
+                    self.assertIn("+first\r\n", data["patch"])
+                else:
+                    self.assertIn(" first\n-old\n+new\n last\n", data["patch"])
+                self.assertEqual(self.git("diff", "--cached"), b"")
+                self.assertEqual(self.code.read_bytes(), b"first\r\nnew\r\nlast\r\n")
 
     def test_clean_repo_executes_agent_with_pinned_identity_and_returns_failed_tests_honestly(self):
         def edit(repo, task, timeout):
