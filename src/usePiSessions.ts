@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { issueId, localKey, useLocal, type Note } from './model'
 import { chatKey, newThread, pageKey, sessionRef, threadList, threadPages, type Memory, type SessionItem, type Thread } from './piSessions'
 import { stages } from './workflow'
-import type { AccountData, Turn } from './accountData'
+import type { AccountData, ChatStore, Turn } from './accountData'
 import type { Issue } from './types'
 
 export type ChatProps = {
@@ -25,7 +25,6 @@ function storageKeys(storage: 'localStorage' | 'sessionStorage', prefix: string)
   return ids
 }
 
-type Updates = Turn[] | ((turns: Turn[]) => Turn[])
 type Link = { id: string; title: string }
 
 export function usePiSessions(
@@ -38,7 +37,15 @@ export function usePiSessions(
   const key = localKey('pi-memory:' + context)
   const scope = conversation ? 'shared' : 'device'
   const drafts = localKey('pi-input:' + (conversation ? 'shared:' : ''))
-  const [active, activate, activeError] = useLocal<Record<string, string>>('pi-active:' + scope, {})
+  // A newly opened tab may start with the device preference. Once the user
+  // interacts, keep the selected thread alongside this tab's own drafts.
+  const [preferred, prefer, activeError] = useLocal<Record<string, string>>('pi-active:' + scope, {})
+  const selectionKey = localKey('pi-active:' + scope)
+  const [pinned, pin] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(sessionStorage.getItem(selectionKey) ?? '{}') ?? {} }
+    catch { return {} }
+  })
+  const active = useMemo(() => ({ ...preferred, ...pinned }), [preferred, pinned])
   const [links, changeLinks, linkError] = useLocal<Link[]>('pi-links:' + scope, [])
   const [hidden, setHidden, hideError] = useLocal<string[]>('pi-hidden:' + scope, [])
   const [failed, setFailed] = useState(false)
@@ -61,7 +68,8 @@ export function usePiSessions(
     window.addEventListener('storage', changed)
     return () => window.removeEventListener('storage', changed)
   }, [key, prefix])
-  const deviceKeys = useMemo(() => [...storageKeys('localStorage', prefix), ...fallback.current.keys()], [prefix, revision])
+  const listDeviceKeys = () => [...storageKeys('localStorage', prefix), ...fallback.current.keys()]
+  const deviceKeys = useMemo(listDeviceKeys, [prefix, revision])
   const sharing = !!conversation
   // Only load the selected Issue. Reading a private device archive never
   // passes those turns to a cloud setter or to the model.
@@ -88,8 +96,16 @@ export function usePiSessions(
     }
     return rows
   }, [thread, saved, drafts, context])
+  function pinThread(id = thread) {
+    if (pinned[context] === id) return
+    const next = { ...pinned, [context]: id }
+    pin(next)
+    try { sessionStorage.setItem(selectionKey, JSON.stringify(next)) }
+    catch { setFailed(true) }
+  }
   function selectThread(id: string) {
-    activate(prev => ({ ...prev, [context]: id }))
+    pinThread(id)
+    prefer(prev => ({ ...prev, [context]: id }))
   }
   function startThread() {
     if (issue && issueId(issue) === context) remember(issue)
@@ -99,10 +115,7 @@ export function usePiSessions(
     return sharing ? threadList(context, threadPages(deviceKeys, context), read, localOverview) : []
   }
 
-  function write(id: string, update: Updates) {
-    const cloud = getConversation(id)
-    if (cloud) return cloud.setTurns(update)
-    const value = typeof update === 'function' ? update(read(id)) : update
+  function write(id: string, value: Turn[]) {
     try {
       if (value.length) localStorage.setItem(prefix + id, JSON.stringify(value))
       else localStorage.removeItem(prefix + id)
@@ -114,35 +127,48 @@ export function usePiSessions(
     render(n => n + 1)
   }
 
-  // Write only the last page. A response may arrive after the user has
-  // already switched threads. Its closure still owns the original page keys.
-  function lastPage() {
-    const page = pages.get(thread)?.at(-1) ?? 0
-    const id = pageKey(thread, page)
-    const rows = getConversation(id)?.turns ?? read(id)
-    return { id, page, rows }
+  // Keep the thread captured at send time, but choose its pages when the
+  // edit runs. For shared chats this happens inside the account outbox lock.
+  function editThread(change: (store: ChatStore, pages: number[]) => void) {
+    const edit = (store: ChatStore) => change(store, threadPages(store.keys, context).get(thread) ?? [])
+    if (conversation) conversation.edit(edit)
+    else edit({ keys: listDeviceKeys(), read, write })
   }
   function append(turn: Turn) {
-    const { id, page, rows } = lastPage()
-    // The sync contract limits one record to ten turns and 512 KiB.
-    const next = [...rows, turn]
-    const large = sharing && new Blob([JSON.stringify(next)]).size > 500 * 1024
-    if (rows.length && (rows.length >= 10 || large)) write(pageKey(thread, page + 1), prev => [...prev, turn])
-    else write(id, prev => [...prev, turn])
+    editThread(({ read, write }, pages) => {
+      const page = pages.at(-1) ?? 0
+      const id = pageKey(thread, page)
+      const rows = read(id)
+      // The sync contract limits one record to ten turns and 512 KiB.
+      const next = [...rows, turn]
+      const large = sharing && new Blob([JSON.stringify(next)]).size > 500 * 1024
+      if (rows.length && (rows.length >= 10 || large)) write(pageKey(thread, page + 1), [turn])
+      else write(id, next)
+    })
   }
   function markApplied() {
-    write(lastPage().id, rows => rows.map((t, i) => i !== rows.length - 1 ? t :
-      { ...t, trace: [...t.trace, { label: '已应用到本地工作区', state: 'done' }] }))
+    // Mark the visible reply, even if another tab appends before the lock.
+    const id = pageKey(thread, pages.get(thread)?.at(-1) ?? 0)
+    const seen = getConversation(id)?.turns ?? read(id)
+    const index = seen.length - 1
+    editThread(({ read, write }) => {
+      const rows = read(id)
+      if (index < 0 || JSON.stringify(rows[index]) !== JSON.stringify(seen[index])) return
+      write(id, rows.map((t, i) => i !== index ? t :
+        { ...t, trace: [...t.trace, { label: '已应用到本地工作区', state: 'done' }] }))
+    })
   }
   function clearThread() {
-    for (const page of pages.get(thread) ?? []) {
-      const id = pageKey(thread, page)
-      if (id !== 'overview') write(id, [])
-      else write(id, all => all.filter(t => t.context && t.context !== 'overview'))
-    }
-    if (thread === context && thread !== 'overview' && overview.some(t => t.context === context)) {
-      write('overview', all => all.filter(t => t.context !== context))
-    }
+    editThread(({ read, write }, pages) => {
+      for (const page of pages) {
+        const id = pageKey(thread, page)
+        write(id, id !== 'overview' ? [] : read(id).filter(t => t.context && t.context !== 'overview'))
+      }
+      if (thread === context && thread !== 'overview') {
+        const all = read('overview')
+        if (all.some(t => t.context === context)) write('overview', all.filter(t => t.context !== context))
+      }
+    })
     selectThread(thread)
   }
 
@@ -197,7 +223,7 @@ export function usePiSessions(
   }
   const memory = useMemo(readMemory, [key, revision])
   return {
-    turns, thread, threads, selection: active, selectThread, startThread, append, markApplied, clearThread, deviceArchive,
+    turns, thread, threads, selection: active, selectThread, pinThread, startThread, append, markApplied, clearThread, deviceArchive,
     draftKey: drafts + thread, hide, remember, memory, saveMemory,
     items: Array.from(ids, item),
     candidates: [...known.keys()].filter(id => !ids.has(id) || hidden.includes(id)).map(item),

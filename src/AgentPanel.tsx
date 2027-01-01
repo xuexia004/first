@@ -147,6 +147,7 @@ export default function AgentPanel(props: Props) {
     try { displayMessage(sessionStorage.getItem(draftKey) ?? '') } catch { displayMessage('') }
   }, [draftKey])
   function setMessage(value: string) {
+    if (value && draftKey === sessions.draftKey) sessions.pinThread()
     displayMessage(value)
     try {
       if (value) sessionStorage.setItem(draftKey, value)
@@ -273,6 +274,7 @@ export default function AgentPanel(props: Props) {
   async function send(q: string, quick = false) {
     const text = q.trim()
     if (!text || busy || applying || readOnly || switching || runs.current.has(thread)) return
+    sessions.pinThread()
     if (issue) sessions.remember(issue)
     if (!quick) setMessage('')
     setApplyError(false)

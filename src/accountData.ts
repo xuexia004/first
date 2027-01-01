@@ -5,6 +5,11 @@ import { defaultSkills, localKey, useLocal } from './model'
 import { mergeProfileEdit } from './profileMerge'
 
 export type Turn = { q: string; answer: string; trace: Trace[]; error?: boolean; mode: string; context?: string }
+export type ChatStore = {
+  keys: string[]
+  read: (id: string) => Turn[]
+  write: (id: string, turns: Turn[]) => void
+}
 type Item = CloudRecord & { dirty?: boolean; conflict?: CloudRecord; failed?: boolean; otherTab?: Profile }
 type Store = Record<string, Item>
 export type Profile = {
@@ -48,9 +53,11 @@ function equal(a: Item, b: CloudRecord) {
   return JSON.stringify(project(a).value) === JSON.stringify(project(b).value)
 }
 
-function readPending(key: string): Store {
-  try { return JSON.parse(localStorage.getItem(key) || '{}') }
-  catch { return {} }
+function readPending(key: string): Store | undefined {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || '{}')
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value
+  } catch { /* An unreadable queue must never be overwritten as an empty one. */ }
 }
 
 // Use the existing per-account key. Unlike ordinary preferences, consent must
@@ -67,11 +74,9 @@ export function useAccountData(session?: ActiveSession) {
   const [consentError, setConsentError] = useState(false)
   const uploads = useRef<AbortController | null>(null)
   const key = 'contriblens:pending:' + session?.user.id
-  const [initial] = useState<Store>(() => session ? readPending(key) : {})
+  const [initial] = useState<Store>(() => session ? readPending(key) ?? {} : {})
   const data = useRef(initial)
-  const written = useRef<Record<string, string>>(
-    Object.fromEntries(Object.entries(initial).map(([k, item]) => [k, JSON.stringify(item)])),
-  )
+  const written = useRef<Store>({ ...initial })
   const sending = useRef(new Set<string>())
   const [storageError, setStorageError] = useState(false)
   const [, render] = useState(0)
@@ -108,51 +113,31 @@ export function useAccountData(session?: ActiveSession) {
     }
   }, [session, refreshConsent])
 
-  // Keep the shared read/modify/write synchronous within an account-scoped
-  // lock. Network requests never hold the lock.
+  // Refresh the entire outbox before computing an edit, including pages a
+  // different tab added or cleared. No network request holds this lock.
   async function withOutbox<T>(fn: () => T) {
-    return navigator.locks ? navigator.locks.request(key, fn) : fn()
-  }
-
-  function publish() {
-    render(n => n + 1)
-    void withOutbox(() => persist()).catch(() => setStorageError(true))
+    const run = () => {
+      const pending = readPending(key)
+      if (!pending) throw Error('无法读取待同步记录')
+      for (const k of new Set([...Object.keys(pending), ...Object.keys(written.current)])) {
+        if (JSON.stringify(pending[k]) === JSON.stringify(written.current[k])) continue
+        if (pending[k]) data.current[k] = pending[k]
+        else delete data.current[k]
+      }
+      written.current = pending
+      return fn()
+    }
+    return navigator.locks ? navigator.locks.request(key, run) : run()
   }
 
   function persist() {
     render(n => n + 1)
     // Offline edits survive navigation. Acknowledged conversations live on the server.
     try {
-      // A poll in another tab must not erase unsent changes from this tab.
-      const pending = readPending(key)
-      const previous = written.current
-      const next: Record<string, string> = {}
-      let changed = false
-      for (const [k, item] of Object.entries(data.current)) {
-        // A late failed PUT (or ack) must not replace a newer offline edit
-        // written by a different tab while it was in flight.
-        if (k === profile && JSON.stringify(pending[k]) !== previous[k]) {
-          if (pending[k]) {
-            data.current[k] = pending[k]
-            next[k] = JSON.stringify(pending[k])
-          } else if (previous[k]) {
-            delete data.current[k]
-          }
-          continue
-        }
-        if (item.dirty) {
-          next[k] = JSON.stringify(item)
-          if (next[k] !== previous[k]) {
-            pending[k] = item
-            changed = true
-          }
-        } else if (previous[k] && previous[k] === JSON.stringify(pending[k])) {
-          delete pending[k]
-          changed = true
-        }
-      }
-      if (changed) {
-        if (Object.keys(pending).length) localStorage.setItem(key, JSON.stringify(pending))
+      const next = Object.fromEntries(Object.entries(data.current).filter(([, item]) => item.dirty))
+      const snapshot = JSON.stringify(next)
+      if (snapshot !== JSON.stringify(written.current)) {
+        if (Object.keys(next).length) localStorage.setItem(key, snapshot)
         else localStorage.removeItem(key)
       }
       written.current = next
@@ -179,7 +164,7 @@ export function useAccountData(session?: ActiveSession) {
 
   async function flush(k: string) {
     const store = data.current
-    if (!session || sending.current.has(k) || !store[k].dirty || store[k].conflict || store[k].otherTab) return
+    if (!session || sending.current.has(k) || !store[k]?.dirty || store[k].conflict || store[k].otherTab) return
     sending.current.add(k)
     try {
       while (store[k]?.dirty && !store[k].conflict && !store[k].otherTab) {
@@ -189,48 +174,58 @@ export function useAccountData(session?: ActiveSession) {
         const chat = sent.kind === 'conversation'
         if (chat && (!sharing || !allowsChatSync(session))) break
         const signal = chat ? (uploads.current ??= new AbortController()).signal : undefined
-        const { record, conflict } = await putRecord(session, project(sent), signal)
-        if (!store[k] || store[k].otherTab) break
-        if (conflict) {
-          // A restored database may have an earlier revision. Never spin on a 409.
-          const latest = store[k]
-          store[k] = equal(latest, record) ? record : { ...latest, conflict: record }
-          break
-        } else {
-          const latest = store[k]
-          store[k] = { ...latest, version: record.version, failed: false, dirty: !equal(latest, record) }
+        let result: Awaited<ReturnType<typeof putRecord>> | undefined
+        try {
+          result = await putRecord(session, project(sent), signal)
+        } catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') break
         }
+        // Reconcile against the current queue after the request. A delayed
+        // failure cannot replace another tab's edit, and an ack only advances
+        // the version of the page that was actually sent.
+        const retry = await withOutbox(() => {
+          const latest = store[k]
+          if (session.ended?.aborted || !latest?.dirty || latest.otherTab || latest.version !== sent.version) return false
+          if (!result) {
+            if (latest === sent) store[k] = { ...latest, failed: true }
+            persist()
+            return false
+          }
+          const { record, conflict } = result
+          if (latest.conflict && (conflict || latest.conflict.version !== record.version || !equal(latest.conflict, record))) {
+            return false
+          }
+          if (conflict) {
+            // A restored database may have an earlier revision. Never spin on a 409.
+            store[k] = equal(latest, record) ? record : { ...latest, conflict: record }
+          } else {
+            store[k] = { ...latest, version: record.version, failed: false,
+              dirty: !equal(latest, record), conflict: undefined }
+          }
+          return persist() && !conflict
+        })
+        if (!retry) break
       }
-    } catch (error) {
-      if (store[k] && !(error instanceof DOMException && error.name === 'AbortError')) {
-        store[k] = { ...store[k], failed: true }
-      }
+    } catch {
+      setStorageError(true)
     } finally {
       sending.current.delete(k)
-      publish()
+      render(n => n + 1)
     }
   }
 
   function onRecords(records: CloudRecord[]) {
-    const chats = sharing && session && allowsChatSync(session)
-    for (const record of records) {
-      if (record.kind === 'note' || (record.kind === 'conversation' && !chats)) continue
-      if (!sending.current.has(id(record))) receive(record)
-    }
-    for (const [k, item] of Object.entries(data.current)) {
-      if (item.kind !== 'conversation' || chats) void flush(k)
-    }
-    publish()
-  }
-
-  function edit(k: string, value: object | null) {
-    const prev = data.current[k]
-    data.current[k] = {
-      kind: k === profile ? 'profile' : 'conversation', key: k === profile ? k : k.slice(5),
-      value, version: prev?.version ?? 0, dirty: true, conflict: prev?.conflict,
-    }
-    publish()
-    void flush(k)
+    void withOutbox(() => {
+      if (!session || session.ended?.aborted) return
+      const chats = sharing && allowsChatSync(session)
+      for (const record of records) {
+        if (record.kind === 'note' || (record.kind === 'conversation' && !chats)) continue
+        if (!sending.current.has(id(record))) receive(record)
+      }
+      if (persist()) for (const [k, item] of Object.entries(data.current)) {
+        if (item.kind !== 'conversation' || chats) void flush(k)
+      }
+    }).catch(() => setStorageError(true))
   }
 
   function consentToChats(enabled: boolean) {
@@ -261,13 +256,8 @@ export function useAccountData(session?: ActiveSession) {
     try {
       return await withOutbox(() => {
         if (session.ended?.aborted) return 'failed'
-        const pending = readPending(key)[profile]
-        const latest = pending ?? data.current[profile]
-        // This save or subsequent conflict resolution uses this exact snapshot.
-        if (pending) written.current[profile] = JSON.stringify(pending)
-        else delete written.current[profile]
+        const latest = data.current[profile]
         if (latest?.otherTab) {
-          data.current[profile] = latest
           render(n => n + 1)
           return 'blocked'
         }
@@ -289,57 +279,66 @@ export function useAccountData(session?: ActiveSession) {
     }
   }
 
-  function conversation(context: string) {
-    if (!sharing) return undefined
-    const k = 'chat:' + context
-    function read(): Turn[] {
-      const value = data.current[k]?.value as { turns: Turn[] } | null
-      return value?.turns.map(t => ({ ...t, trace: t.trace ?? [] })) ?? []
-    }
-    return {
-      turns: read(),
-      setTurns: (update: Turn[] | ((prev: Turn[]) => Turn[])) => {
-        if (!session || !allowsChatSync(session)) return
-        const turns = typeof update === 'function' ? update(read()) : update
-        edit(k, turns.length ? { turns } : null)
-      },
-    }
+  function chatKeys() {
+    return Object.values(data.current).flatMap(item => item.kind === 'conversation' && item.value ? [item.key] : [])
+  }
+  function readTurns(id: string): Turn[] {
+    const value = data.current['chat:' + id]?.value as { turns: Turn[] } | null
+    return value?.turns.map(t => ({ ...t, trace: t.trace ?? [] })) ?? []
+  }
+  function editChat(change: (store: ChatStore) => void) {
+    void withOutbox(() => {
+      if (!session || !sharing || !allowsChatSync(session)) return
+      const changed = new Set<string>()
+      function write(id: string, turns: Turn[]) {
+        const k = 'chat:' + id
+        const prev = data.current[k]
+        data.current[k] = {
+          kind: 'conversation', key: id, value: turns.length ? { turns } : null,
+          version: prev?.version ?? 0, dirty: true, conflict: prev?.conflict,
+        }
+        changed.add(k)
+      }
+      change({ keys: chatKeys(), read: readTurns, write })
+      if (persist()) for (const k of changed) void flush(k)
+    }).catch(() => setStorageError(true))
+  }
+  function conversation(id: string) {
+    return sharing ? { turns: readTurns(id), edit: editChat } : undefined
   }
 
   const entries = Object.values(data.current).filter(item => item.kind === 'profile' || sharing)
   const conflict = entries.find(item => item.otherTab || item.conflict)
   function resolve(local: boolean) {
-    if (conflict?.otherTab) {
-      void withOutbox(() => {
-        const current = readPending(key)[profile]
-        if (!current || JSON.stringify(current) !== JSON.stringify(conflict)) {
-          persist()
-          return
-        }
-        const value = readProfile(local ? conflict.value : conflict.otherTab!)
+    if (!conflict) return
+    void withOutbox(() => {
+      if (!session || session.ended?.aborted) return
+      const k = id(conflict)
+      if (JSON.stringify(data.current[k]) !== JSON.stringify(conflict)) {
+        persist()
+        return
+      }
+      if (conflict.otherTab) {
+        const value = readProfile(local ? conflict.value : conflict.otherTab)
         data.current[profile] = { ...conflict, value, otherTab: undefined }
         if (persist()) {
           storeProfile(value)
           void flush(profile)
         }
-      }).catch(() => setStorageError(true))
-      return
-    }
-    if (!conflict?.conflict) return
-    const record = conflict.conflict
-    const k = id(record)
-    delete data.current[k]
-    if (local) {
-      data.current[k] = { ...record, value: conflict.value, dirty: true }
-      void flush(k)
-    } else receive(record)
-    publish()
+      } else if (conflict.conflict) {
+        const record = conflict.conflict
+        delete data.current[k]
+        if (local) data.current[k] = { ...record, value: conflict.value, dirty: true }
+        else receive(record)
+        if (persist() && local) void flush(k)
+      }
+    }).catch(() => setStorageError(true))
   }
   const status: CloudStatus = conflict ? 'conflict' : entries.some(i => i.failed) ? 'error'
     : entries.some(i => i.dirty) ? 'pending' : 'idle'
   return {
     ...currentProfile(), saveProfile, onRecords, conversation, sharing, consentToChats,
-    chatKeys: entries.flatMap(item => item.kind === 'conversation' && item.value ? [item.key] : []),
+    chatKeys: sharing ? chatKeys() : [],
     failed: skillError || settingsError || consentError || storageError, status, conflict, resolve,
   }
 }
