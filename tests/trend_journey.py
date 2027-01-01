@@ -16,7 +16,7 @@ class Fixture(Offline):
     def __init__(self, dist):
         super().__init__(dist)
         self.fail_once = {"/api/repositories", "/api/trends", "/api/search", "/api/repo-stars"}
-        self.counts = {i["repo"]: n for i, n in zip(ISSUES, (0, 99, 100, 503, 1000, 1001))}
+        self.counts = {i["repo"]: n for i, n in zip(ISSUES, (0, 99, 100, 503, 1000, 1001, 0))}
         self.unknown = ISSUES[3]["repo"]
 
     def __call__(self, route):
@@ -67,7 +67,9 @@ class Fixture(Offline):
             elif params["q"] == "repo:ranking/project-1":
                 issues = []
             elif params["q"] == "Trace":
-                issues = ISSUES[:6]
+                # The first issue has a verified linked PR. Keep a second
+                # zero-star repo in the candidate tab for the sort checks.
+                issues = ISSUES[:7]
             else:
                 return None
             return {"issues": issues, "query": params["q"], "incomplete": False,
@@ -204,6 +206,10 @@ def exercise(page, fixture):
     button("清除 Star 条件").click()
     expect(status).to_have_count(0)
     expect(titles).to_have_count(6)
+    button("已有相关工作 1").click()
+    expect(titles).to_have_text(["Trace sample 1"])
+    button("候选任务 6").click()
+    expect(titles).to_have_count(6)
     button("筛选").click()
     minimum.fill("-1")
     expect(button("应用筛选")).to_be_disabled()
@@ -217,7 +223,7 @@ def exercise(page, fixture):
     button("筛选").click()
     maximum.fill("0")
     button("应用筛选").click()
-    expect(titles).to_have_text(["Trace sample 1"])
+    expect(titles).to_have_text(["Trace sample 7"])
     fits()
 
     # Sort alone must keep unknowns visible below confirmed zero-Star projects.
@@ -227,7 +233,7 @@ def exercise(page, fixture):
     expect(titles).to_have_count(6)
     sort.select_option("stars")
     expect(status).to_contain_text("排在末尾")
-    expect(titles).to_have_text([f"Trace sample {n}" for n in (6, 5, 3, 2, 1, 4)])
+    expect(titles).to_have_text([f"Trace sample {n}" for n in (6, 5, 3, 2, 7, 4)])
     fits()
 
 
