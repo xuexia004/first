@@ -148,6 +148,20 @@ function savedList(owner: string): ListState | undefined {
   return state?.owner === owner && state.list?.view === listView() ? state.list : undefined
 }
 
+// A history entry preserves the result set, not a second authoritative copy
+// of a task's evidence. Linked PRs can change without touching updatedAt.
+function withTaskEvidence(row: Issue, notes: Record<string, Note>) {
+  const note = notes[issueId(row)]
+  if (row.demo || !note?.work || note.issue.pending || Date.parse(row.updatedAt) > Date.parse(note.issue.updatedAt))
+    return row
+  return note.issue
+}
+
+function restoredTab(list: ListState, scan: Scan | undefined, notes: Record<string, Note>) {
+  const target = scan?.issues.find(i => issueId(i) === list.selected)
+  return target ? category(withTaskEvidence(target, notes)) : list.tab
+}
+
 function publicIssueUrl(hash: string) {
   try {
     const id = decodeURIComponent(hash.slice('#review/'.length))
@@ -183,9 +197,9 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   const [trend, setTrend] = useState<TrendOptions>(() =>
     start?.trend ?? { days: 7, metric: 'total', multi: true })
   const [tab, setTab] = useState<Status>(() => {
-    if (start) return start.tab
+    if (start) return restoredTab(start, restoredScan, initial.notes)
     if (mode === 'scan' && last)
-      return statusKeys.find((s) => last.issues.some((i) => category(i) === s)) ?? 'investigate'
+      return statusKeys.find(s => last.issues.some(i => category(withTaskEvidence(i, initial.notes)) === s)) ?? 'investigate'
     return 'investigate'
   })
   const [query, setQuery] = useState(start?.query ?? '')
@@ -241,7 +255,8 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   const home = mode === 'home' && discover
   const discovery = useDiscovery(home && !section && !review && !unresolved, skills,
     !!(agentOpen || selected || currentPage || opening || order.length))
-  const allIssues = home ? (discovery.feed?.issues ?? []) : (scan?.issues ?? demoIssues)
+  const allIssues = (home ? (discovery.feed?.issues ?? []) : (scan?.issues ?? demoIssues))
+    .map(i => withTaskEvidence(i, notes))
   const sourceIssues = discover
     ? allIssues
     : Object.values(notes)
@@ -329,7 +344,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     }
     setRestoredScan(snapshot)
     setSource(list.source)
-    setTab(list.tab)
+    setTab(restoredTab(list, snapshot, notes))
     changeFeedTab(list.feedTab)
     setBatch(list.batch)
     setSelected(list.selected)
@@ -422,7 +437,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     // Evidence can move a pending issue to a different category while opening it.
     const target = discover && results?.issues.find((i) => issueId(i) === id)
     const list: ListState = {
-      view, source, trend, tab: target ? category(target) : tab, feedTab, batch, selected: id, expanded, order, filters, repo, query, sort,
+      view, source, trend, tab: target ? category(withTaskEvidence(target, notes)) : tab, feedTab, batch, selected: id, expanded, order, filters, repo, query, sort,
       scanId: discover && results ? recent.remember(results) : undefined,
       page: home && !discovery.feed ? currentPage : page, y: restoreY.current ?? window.scrollY,
     }
@@ -570,9 +585,8 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
       setRestoredScan(undefined)
       setLast(results)
     }
-    const changed = old && (!sameIssue(old.issue, target) || (checked && old.work?.evidenceAlert))
     update(target, {
-      ...(changed ? { verified: [] } : {}),
+      ...(checked ? { issue: target } : {}),
       ...change,
       work: {
         step: view === 'drafts' && !review ? 0 : (old?.work?.step ?? 0),
@@ -611,9 +625,12 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
       const note = {
         ...previous,
         ...(!i.demo && { activeDays: activeDays(previous?.activeDays) }),
-        issue: i.pending && previous && !previous.issue.pending ? previous.issue : i,
+        // Metadata edits (especially bookmarks) never replace evidence.
+        issue: previous?.issue ?? i,
         ...patch,
       }
+      if (patch.issue && previous && (!sameIssue(previous.issue, patch.issue) || previous.work?.evidenceAlert))
+        note.verified = []
       // Merge async results with any edits made while the request was in flight.
       if (patch.work) note.work = { ...prev[key]?.work, ...patch.work }
       if (!note.work && !note.saved && !note.verified?.length && note.draft === undefined) delete next[key]
@@ -650,7 +667,8 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     setModal(null)
     setRepoQuery('')
     switchSource(result ? 'scan' : 'demo')
-    setTab(statusKeys.find((s) => result?.issues.some((i) => category(i) === s)) ?? 'investigate')
+    const rows = result?.issues.map(i => i.pending ? withTaskEvidence(i, notes) : i)
+    setTab(statusKeys.find(s => rows?.some(i => category(i) === s)) ?? 'investigate')
     setSort('rank')
     toast(result ? `已载入 ${result.issues.length} 条 Issue` : '已返回演示数据')
   }
