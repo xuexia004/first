@@ -19,8 +19,8 @@ function Reply({ issue, pr, item, parent, fresh }: Target & { item: Entry; paren
   const url = messageLink(issue.repo, issue.number, pr, item)
   const review = item.source === 'review'
   const label = review ? (item.bot ? '自动评审' : '人工评审') : labels[item.source]
-  const text = item.body.replace(/<\/?(?:details|summary|strong)\b[^>]*>/gi, '').trim()
-  const intro = item.body.split(/<details\b/i)[0].trim() || text
+  const text = item.body
+  const intro = item.intro || text
   const short = intro.length > 430 ? intro.slice(0, 425) + '…' : intro
   const line = item.line || item.originalLine
   return (

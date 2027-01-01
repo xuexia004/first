@@ -5,6 +5,29 @@ import sys
 from playwright.sync_api import expect, sync_playwright
 
 from workflow_desktop import Workflow, ROOT, ORIGIN
+from investigation import pull_request
+
+
+class ReviewEdits(Workflow):
+    """Use the GitHub mapping, with submitted_at as the review's only timestamp."""
+    body = "Looks good."
+    state = "COMMENTED"
+    revision = 0
+
+    def get(self, path):
+        if path.endswith("/pulls/42"):
+            return dict(number=42, title="Review PR 42", state="closed", comments=0, review_comments=0,
+                        updated_at=f"2026-03-29T12:0{self.revision}:00Z"), False
+        if "/pulls/42/reviews?" in path:
+            return [dict(id=200, user=dict(login="reviewer", type="User"), author_association="MEMBER",
+                         submitted_at="2026-03-29T12:00:00Z", state=self.state, body=self.body)], False
+        assert "/comments?" in path, path
+        return [], False
+
+    def api(self, path, params):
+        if path == "/api/pr":
+            return pull_request(self, params["repo"], int(params["number"]), int(params["issue"]))
+        return super().api(path, params)
 
 
 class Feedback(Workflow):
@@ -52,6 +75,72 @@ def link_pr(page):
     page.get_by_label("PR 链接或编号").fill("42")
     page.get_by_role("button", name="关联 PR", exact=True).click()
     expect(page.locator(".pr-status")).to_have_text("已关闭")
+
+
+def exercise_edits(page, fixture):
+    def button(name):
+        return page.get_by_role("button", name=name, exact=True)
+
+    begin(page, fixture)
+    panel = page.get_by_role("region", name="回复与评审")
+    expect(panel).to_contain_text(fixture.body)
+    button("全部标为已读").click()
+    expect(button("未读 0")).to_be_visible()
+    fixture.revision += 1
+    fixture.body = "Please also cover the timeout before merging."
+    button("刷新状态").click()
+    expect(panel).to_contain_text(fixture.body)
+    expect(button("未读 1")).to_be_visible()
+    button("贡献记录").click()
+    expect(page.locator(".record-replies")).to_contain_text("1 未读")
+    page.locator(".record-replies").click()
+    button("未读 1").click()
+    expect(panel.locator("article")).to_contain_text(fixture.body)
+    button("全部标为已读").click()
+    expect(button("未读 0")).to_be_visible()
+    button("继续").click()
+    page.reload()
+    expect(panel).to_contain_text(fixture.body)
+    expect(button("未读 0")).to_be_visible()
+    fixture.revision += 1
+    fixture.state = "CHANGES_REQUESTED"
+    button("刷新状态").click()
+    expect(panel).to_contain_text("要求修改")
+    expect(button("未读 1")).to_be_visible()
+    assert not fixture.unexpected, fixture.unexpected
+
+
+def exercise_markdown(page, fixture):
+    fixture.state = "CHANGES_REQUESTED"
+    fixture.body = (
+        'Keep this literal:\n\n```python\nmarker = "<!--"\n```\n\n'
+        'Test `<details><!-- code --></details>`.\n\nDo not merge until the regression test passes.\n'
+        '<!-- hidden -->\n\n<script>window.BAD = true</script>\n\n'
+        '<details><summary>More</summary>\n\n<strong>Extra tests</strong></details>'
+    )
+    begin(page, fixture)
+    panel = page.get_by_role("region", name="回复与评审")
+    expect(panel.locator("pre code")).to_have_text('marker = "<!--"')
+    expect(panel.locator("p code")).to_have_text("<details><!-- code --></details>")
+    expect(panel).to_contain_text("Do not merge until the regression test passes.")
+    expect(panel).not_to_contain_text("Extra tests")
+    panel.get_by_role("button", name="展开全文").click()
+    expect(panel).to_contain_text("Extra tests")
+    expect(panel).not_to_contain_text("hidden")
+    expect(panel.locator("script, details")).to_have_count(0)
+    expect(panel.locator("p code")).to_have_text("<details><!-- code --></details>")
+    expect(panel.locator(".feedback-full")).to_have_count(0)
+    fixture.revision += 1
+    fixture.body += "\n\n" + "x" * 12000
+    page.get_by_role("button", name="刷新状态", exact=True).click()
+    expect(panel.locator(".feedback-full")).to_contain_text("在 GitHub 阅读余下内容")
+    panel.get_by_role("button", name="全部标为已读").click()
+    expect(panel.get_by_role("button", name="未读 0")).to_be_visible()
+    fixture.revision += 1
+    fixture.body += "Updated requirement after the preview."
+    page.get_by_role("button", name="刷新状态", exact=True).click()
+    expect(panel.get_by_role("button", name="未读 1")).to_be_visible()
+    assert not fixture.unexpected, fixture.unexpected
 
 
 def exercise(page, fixture):
@@ -119,7 +208,12 @@ if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=sys.argv[1] if len(sys.argv) > 1 else "/usr/bin/chromium")
         try:
-            exercise(browser.new_page(viewport={"width": 1440, "height": 900}, reduced_motion="reduce"), Feedback(dist))
+            options = dict(viewport={"width": 1440, "height": 900}, reduced_motion="reduce")
+            exercise(browser.new_page(**options), Feedback(dist))
             print("PASS four channels, read markers, linked replies, reload, partial failure, batch and PR isolation")
+            exercise_edits(browser.new_page(**options), ReviewEdits(dist))
+            print("PASS submitted-only review edits, record and workspace counts, unread filter, reload and decision changes")
+            exercise_markdown(browser.new_page(**options), ReviewEdits(dist))
+            print("PASS fenced and inline literals, hidden comments, details, HTML safety, long feedback link and edits")
         finally:
             browser.close()

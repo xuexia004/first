@@ -15,7 +15,9 @@ export type Message = {
   createdAt: string
   updatedAt: string
   body: string
+  intro?: string
   truncated?: boolean
+  tailHash?: string
   state?: string
   path?: string
   line?: number | null
@@ -38,7 +40,9 @@ export function validPart(part: Part | null | undefined, source: Source): part i
   return !!part && typeof part.more === 'boolean' && (!part.last || positive(part.last)) &&
     Array.isArray(part.items) && part.items.length <= 200 && part.items.every(m =>
       m && positive(m.id) && typeof m.author === 'string' && typeof m.bot === 'boolean' &&
-      typeof m.body === 'string' && typeof m.updatedAt === 'string' && typeof m.createdAt === 'string' &&
+      typeof m.body === 'string' && (m.intro === undefined || typeof m.intro === 'string') &&
+      (m.tailHash === undefined || (typeof m.tailHash === 'string' && /^[a-f0-9]{64}$/.test(m.tailHash))) &&
+      typeof m.updatedAt === 'string' && typeof m.createdAt === 'string' &&
       Number.isFinite(Date.parse(m.updatedAt)) && Number.isFinite(Date.parse(m.createdAt)) &&
       (source !== 'review' || (typeof m.state === 'string' && Object.hasOwn(outcomes, m.state))) &&
       (source !== 'inline' || (typeof m.path === 'string' && (m.parent == null || positive(m.parent)) &&
@@ -68,7 +72,7 @@ function unique(rows: Message[]) {
 
 export function refreshSnapshot(old: Snapshot | undefined, data: Feedback, at: number, withPr: boolean): Snapshot {
   if (old && old.at > at) return old
-  const next: Snapshot = { at, parts: {}, read: old?.read ?? {}, failed: [] }
+  const next: Snapshot = { at, parts: {}, read: readMarkers(old), failed: [] }
   for (const kind of sources) {
     if (!withPr && kind !== 'issue') continue
     const part = data.parts?.[kind]
@@ -86,16 +90,44 @@ export function appendPage(old: Snapshot, source: Source, page: number, data: Pa
   const part = old.parts[source]
   if (!part?.more || page !== (part.page ?? 1) + 1 || !validPart(data, source)) return old
   const more = data.more && (!part.last || page + 1 < part.last)
-  return { ...old, parts: { ...old.parts, [source]: {
+  return { ...old, read: readMarkers(old), parts: { ...old.parts, [source]: {
     ...part, items: unique([...part.items, ...data.items]), page, more,
   } } }
 }
 
-function version(m: Entry) {
+function stamp(m: Message) {
   return m.updatedAt + '/' + (m.state ?? '')
 }
+
+// GitHub reviews can keep the same submitted_at through edits. Include a
+// compact local FNV-1a fingerprint without duplicating the body in read marks.
+function version(m: Message) {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < m.body.length; i++) hash = Math.imul(hash ^ m.body.charCodeAt(i), 0x01000193)
+  return stamp(m) + '/' + m.body.length + '/' + (hash >>> 0) + (m.truncated ? '+' + (m.tailHash ?? '') : '')
+}
+
+function legacyRead(seen: string | undefined, m: Message) {
+  if (!seen) return false
+  // Old truncated snapshots can only be compared by their visible prefix once.
+  return seen === stamp(m) || (!!m.tailHash && seen.endsWith('+') && seen === version({ ...m, tailHash: undefined }))
+}
+
+function readMarkers(old?: Snapshot) {
+  const read = { ...old?.read }
+  // Upgrade timestamp-only markers against the cached body before replacing it.
+  for (const source of sources) {
+    for (const m of old?.parts[source]?.items ?? []) {
+      const key = source + ':' + m.id
+      if (legacyRead(read[key], m)) read[key] = version(m)
+    }
+  }
+  return read
+}
+
 export function unread(snapshot: Snapshot, m: Entry) {
-  return snapshot.read[m.key] !== version(m)
+  const seen = snapshot.read[m.key]
+  return !seen || (!legacyRead(seen, m) && seen !== version(m))
 }
 
 export function markRead(snapshot: Snapshot, rows: Entry[]) {

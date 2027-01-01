@@ -48,6 +48,53 @@ test('read status is scoped to a source and edits are unread again, even on a cl
   assert.deepEqual(deleted.parts.reply!.items, [])
 })
 
+test('a review edited without updated_at is unread once, including old read markers', () => {
+  function reviews(body: string, state = 'COMMENTED'): Feedback {
+    return { ...feed, parts: { ...feed.parts, review: { items: [{ ...row, body, state }], more: false } } }
+  }
+  const initial = refreshSnapshot(undefined, reviews('Looks good.'), 10, true)
+  const current = markRead(initial, entries(initial))
+  const legacy = { ...current, read: { ...current.read, 'review:2': time + '/COMMENTED' } }
+  const pending = (s: typeof current) => entries(s).filter(m => unread(s, m)).map(m => m.key)
+  const change = 'Please also cover the timeout before merging.'
+  const edited = reviews(change)
+  for (const saved of [current, legacy]) {
+    assert.deepEqual(pending(saved), [])
+    assert.deepEqual(pending(refreshSnapshot(saved, reviews('Looks good.'), 11, true)), [])
+    const changed = refreshSnapshot(saved, edited, 12, true)
+    assert.deepEqual(pending(changed), ['review:2'])
+    assert.deepEqual(pending(saved), [])
+    const read = markRead(changed, entries(changed))
+    assert.ok(!JSON.stringify(read.read).includes(change))
+    const reopened = refreshSnapshot(structuredClone(read), edited, 13, true)
+    assert.deepEqual(pending(reopened), [])
+    assert.deepEqual(pending(refreshSnapshot(reopened, reviews(change, 'CHANGES_REQUESTED'), 14, true)), ['review:2'])
+  }
+})
+
+test('overlapping pages compare edits to the prior body, including same-length text', () => {
+  const review = { ...row, state: 'COMMENTED', body: '可以合并' }
+  const initial = refreshSnapshot(undefined, { issue: 1, parts: {
+    review: { items: [review], more: true },
+  } }, 10, true)
+  const legacy = { ...initial, read: { 'review:2': time + '/COMMENTED' } }
+  const edited = appendPage(legacy, 'review', 2, { items: [{ ...review, body: '暂缓合并' }], more: false })
+  assert.equal(unread(edited, entries(edited)[0]), true)
+})
+
+test('a change beyond a truncated preview also marks a review unread', () => {
+  const review = { ...row, state: 'COMMENTED', body: 'x'.repeat(12000), truncated: true }
+  function data(tailHash?: string): Feedback {
+    return { issue: 1, parts: { review: { items: [{ ...review, tailHash }], more: false } } }
+  }
+  const old = refreshSnapshot(undefined, data(), 1, true)
+  const saved = { ...old, read: { 'review:2': time + '/COMMENTED' } }
+  const same = refreshSnapshot(saved, data('a'.repeat(64)), 2, true)
+  assert.equal(unread(same, entries(same)[0]), false)
+  const edited = refreshSnapshot(same, data('b'.repeat(64)), 3, true)
+  assert.equal(unread(edited, entries(edited)[0]), true)
+})
+
 test('long histories merge overlapping pages, stop before cached last page and keep discussions local', () => {
   const first = refreshSnapshot(undefined, { issue: 1, parts: {
     issue: { items: [row, { ...row, id: 4 }], more: true, last: 3 },

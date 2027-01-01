@@ -1,6 +1,7 @@
 """Look up public GitHub evidence without checking out or executing repository files."""
 
 import base64
+import hashlib
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -194,6 +195,56 @@ def source_file(client, repo, ref, path, *, expected_sha=None):
     return {"path": path, "content": content, "url": f"https://github.com/{repo}/blob/{ref}/{encoded}"}
 
 
+_FENCE_PREFIX = r"^(?: {0,3}>[ \t]?)* {0,3}"
+_FENCE_START = (_FENCE_PREFIX + r"(?:(?:[-*+]|[0-9]{1,9}[.)])[ \t]{1,4})?"
+                r"(?P<fence>`{3,}(?=[^`\n]*$)|~{3,})[^\n]*")
+_INDENT = r"^(?: {4}| {0,3}\t)"
+_FEEDBACK_TOKEN = re.compile(
+    _FENCE_START + "|" + _INDENT + r"[^\n]*"
+    r"|(?P<ticks>`+)|\\[\\`]|(?P<comment><!--)"
+    r"|(?P<wrap></?(?:details|summary|strong)\b[^<>\n]*>)", re.M | re.I,
+)
+
+
+def _trim_feedback(text):
+    text = re.sub(r"^(?:[ \t]*\r?\n)+", "", text).rstrip()
+    # Leading indentation is significant for the first code block.
+    return text if re.match(_INDENT + "|" + _FENCE_START, text, re.M) else text.lstrip()
+
+
+def _feedback_text(text):
+    """Hide template comments and unwrap review details only outside Markdown code."""
+    chunks, intro, pos = [], None, 0
+    while token := _FEEDBACK_TOKEN.search(text, pos):
+        chunks.append(text[pos:token.start()])
+        pos = token.end()
+        if token["comment"]:
+            end = text.find("-->", pos)
+            pos = end + 3 if end >= 0 else len(text)
+            # Removing a comment must not turn adjacent fragments into a link.
+            if (token.start() and pos < len(text) and not text[token.start() - 1].isspace()
+                    and not text[pos].isspace()):
+                chunks.append(" ")
+        elif token["wrap"]:
+            if intro is None and token["wrap"].lower().startswith("<details"):
+                intro = _trim_feedback("".join(chunks))
+        else:
+            if fence := token["fence"]:
+                # A shorter run or a run of the other character is literal code.
+                pattern = _FENCE_PREFIX + rf"{fence[0]}{{{len(fence)},}}[ \t\r]*$"
+                close = re.compile(pattern, re.M).search(text, pos)
+                pos = close.end() if close else len(text)
+            elif ticks := token["ticks"]:
+                # Unmatched backticks do not protect comments later in the paragraph.
+                pattern = _FENCE_START + rf"|(?P<end>(?<!`)`{{{len(ticks)}}}(?!`))|\n[ \t\r]*\n"
+                close = re.compile(pattern, re.M).search(text, pos)
+                if close and close["end"]:
+                    pos = close.end()
+            chunks.append(text[token.start():pos])
+    chunks.append(text[pos:])
+    return _trim_feedback("".join(chunks)), intro
+
+
 def recent_reviews(client, repo, number):
     """Keep the latest submitted human and bot reviews separate from comment counts."""
     latest = {}
@@ -207,8 +258,9 @@ def recent_reviews(client, repo, number):
                     continue
                 user = row.get("user") or {}
                 bot = user.get("type") == "Bot" or user.get("login", "").endswith("[bot]")
-                body = re.sub(r"<!--.*?-->", "", row.get("body") or "", flags=re.S)
-                body = re.split(r"<details\b", body, maxsplit=1, flags=re.I)[0]
+                body, intro = _feedback_text(row.get("body") or "")
+                if intro is not None:
+                    body = intro
                 excerpt = " ".join(body.strip().lstrip("# ").replace("**", "").split())
                 latest[bot] = {
                     "id": row["id"], "author": user.get("login") or "ghost", "bot": bot,
@@ -252,6 +304,7 @@ def branch_pr(client, repo, fork, branch, base):
     return {"sha": sha, "number": matches[0] if matches else None}
 
 
+FEEDBACK_LIMIT = 12000
 FEEDBACK_PATHS = {
     "issue": "issues/{}/comments",
     "reply": "issues/{}/comments",  # PR conversation, distinct from review threads
@@ -272,14 +325,19 @@ def _feedback_item(row, source):
             raise ValueError("timestamp")
     if type(row["id"]) is not int or not 0 < row["id"] < 2**53:
         raise ValueError("id")
-    body = re.sub(r"<!--.*?(?:-->|$)", "", row.get("body") or "", flags=re.S).strip()
+    body, intro = _feedback_text(row.get("body") or "")
     item = {
         "id": row["id"], "author": author,
         "bot": user.get("type") == "Bot" or author.lower().endswith("[bot]"),
         "association": row.get("author_association") or "NONE",
         "createdAt": posted, "updatedAt": updated,
-        "body": body[:12000], "truncated": len(body) > 12000,
+        "body": body[:FEEDBACK_LIMIT], "truncated": len(body) > FEEDBACK_LIMIT,
     }
+    if intro and len(intro) <= 430:
+        item["intro"] = intro
+    if item["truncated"]:
+        # Edits beyond the preview can also lack an updated_at timestamp.
+        item["tailHash"] = hashlib.sha256(body[FEEDBACK_LIMIT:].encode()).hexdigest()
     if source == "review":
         item["state"] = row["state"]
     if source == "inline":
