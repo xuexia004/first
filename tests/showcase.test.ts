@@ -36,6 +36,15 @@ test('a second fixture validates headings, conflict markers and sensitive conten
   assert.equal(check(file.suggested + 'password="demo-value"\n').checks[2].passed, false)
 })
 
+test('Setext headings pass but unclosed and diff3 conflicts still fail', () => {
+  const { file, check } = fixture(164)
+  const text = file.suggested + '\nChanges\n=======\n'
+  assert.ok(check(text).checks.every(item => item.passed))
+  for (const conflict of ['<<<<<<< HEAD\n', '<<<<<<< HEAD\na\n||||||| base\nb\n=======\nc\n>>>>>>> other\n']) {
+    assert.equal(check(text + conflict).checks[1].passed, false)
+  }
+})
+
 test('the showcase rejects non-demo actions and custom paths', () => {
   assert.deepEqual(demoRequest('assistant'), { model: '' })
   assert.throws(() => demoRequest('agent', { model: 'sample' }))

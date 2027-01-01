@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { evidenceWarning } from './prDraft'
+import { editorText, restoreLineEndings } from './editorText'
 import { downloadName, importedTestGap, parseRun } from './verification'
 import { Select } from './SelectMenu'
 import { useModelProviders } from './modelProviders'
@@ -550,7 +551,8 @@ export function Changes(props: StepProps & { committed: CommitCheck }) {
   const [confirm, setConfirm] = useState(false)
   if (w.original === undefined || !w.path)
     return <Missing text="先锁定要修改的文件" action="源码调查" onClick={() => go(1)} />
-  const edited = w.edited ?? w.original
+  const original = w.original
+  const edited = w.edited ?? original
   const files = workFiles(w)
   const changes = modifiedFiles(w).length
   function edit(text: string, summary = w.summary) {
@@ -726,12 +728,8 @@ export function Changes(props: StepProps & { committed: CommitCheck }) {
             aria-label="文件内容"
             spellCheck={false}
             readOnly={mode === 'original' || busy}
-            value={mode === 'original' ? w.original : edited}
-            onChange={(e) =>
-              edit(
-                w.original?.includes('\r\n') ? e.target.value.replaceAll('\n', '\r\n') : e.target.value,
-              )
-            }
+            value={editorText(mode === 'original' ? original : edited)}
+            onChange={(e) => edit(restoreLineEndings(original, edited, e.target.value, e.target.selectionStart))}
           />
         )}
         {status}

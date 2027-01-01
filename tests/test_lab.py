@@ -66,6 +66,46 @@ class LabTests(unittest.TestCase):
                 items = check(path, "", text)["checks"]
                 self.assertIn(name, [item["name"] for item in items if not item["passed"]])
 
+    def test_equals_underlines_in_existing_and_new_headings_are_not_conflicts(self):
+        for path in ("README.md", "README.rst"):
+            heading = "Changes\n=======\n\n"
+            for before in (heading + "old text\n", "old text\n"):
+                with self.subTest(path=path, before=before):
+                    report = check(path, before, heading + "new text\n")
+                    self.assertTrue(all(c["passed"] for c in report["checks"]))
+                    self.assertEqual(report["added"], 1 if before.startswith(heading) else 4)
+                    self.assertEqual(report["removed"], 1)
+
+    def test_conflicts_still_block_review_even_outside_the_edit(self):
+        for conflict in (
+            "<<<<<<< HEAD\nours\n",
+            "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> other\n",
+            "<<<<<<< HEAD\nours\n||||||| base\nold\n=======\ntheirs\n>>>>>>> other\n",
+            ">>>>>>> other",
+        ):
+            with self.subTest(conflict=conflict):
+                report = check("README.md", "before\n" + conflict, "after\n" + conflict)
+                self.assertEqual([c["name"] for c in report["checks"] if not c["passed"]], ["冲突标记"])
+
+    def test_python_syntax_accepts_one_leading_bom_and_preserves_patch_bytes(self):
+        for name in ("client.py", "client.pyi"):
+            for prefix in ("", "\ufeff"):
+                with self.subTest(name=name, prefix=prefix), tempfile.TemporaryDirectory() as folder:
+                    before = prefix + 'name = "old"\n'
+                    after = before.replace("old", "new")
+                    report = check(name, before, after)
+                    self.assertTrue(all(c["passed"] for c in report["checks"]))
+                    path = Path(folder, name)
+                    path.write_bytes(before.encode())
+                    subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "-"],
+                                   input=report["patch"].encode(), cwd=folder, check=True)
+                    self.assertEqual(path.read_bytes(), after.encode())
+                    compile(path.read_bytes(), name, "exec")
+            for bad in ("\ufeffdef broken(:", "x = \ufeff1", "\ufeff\ufeffx = 1"):
+                with self.subTest(name=name, bad=bad):
+                    report = check(name, "", bad)
+                    self.assertEqual([c["name"] for c in report["checks"] if not c["passed"]], ["Python 语法"])
+
     def test_rejects_unsafe_paths_and_invalid_requests(self):
         for path in ["/etc/file", "../foo", ".git/config", "x/.GIT/HEAD", "a//b", "x\tfoo",
                      "x\n+++ b/other", "a\\b", "C:foo", ".", None]:

@@ -134,7 +134,7 @@ def _checks(path, edited, additions, removed):
         name = {"py": "Python", "pyi": "Python", "json": "JSON", "toml": "TOML"}[suffix]
         try:
             if name == "Python":
-                ast.parse(edited)
+                ast.parse(edited.removeprefix("\ufeff"))
             elif name == "JSON":
                 json.loads(edited, parse_constant=_invalid_constant)
             else:
@@ -144,7 +144,8 @@ def _checks(path, edited, additions, removed):
         else:
             check(f"{name} 语法", True, "静态解析成功，未执行文件内容。")
 
-    conflict = re.search(r"^(?:<{7}|={7}|>{7})(?:\s|$)", edited, re.M)
+    # Both merge and diff3 conflicts have boundary markers. A lone ======= can underline a heading.
+    conflict = re.search(r"^(?:<{7}|>{7})(?:\s|$)", edited, re.M)
     check("冲突标记", not conflict, "检测到合并冲突标记。" if conflict else "未发现常见合并冲突标记。")
     secret = re.search(
         r"-----BEGIN [ A-Z]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_|sk-)[\w-]{16,}"

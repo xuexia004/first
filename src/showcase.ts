@@ -60,7 +60,8 @@ function check(number: number, path: string, original: string, edited: string): 
       print(before.slice(0, start), ' ') + print(before.slice(start, before.length-end), '-') +
       print(changes, '+') + print(before.slice(before.length-end), ' ')
     : ''
-  const conflict = /^(?:<{7}|={7}|>{7})(?:\s|$)/m.test(edited)
+  // As in lab.py, a lone ======= can underline a Markdown heading.
+  const conflict = /^(?:<{7}|>{7})(?:\s|$)/m.test(edited)
   const secret = /-----BEGIN [ A-Z]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_|sk-)[\w-]{16,}|\b(?:api[_-]?key|token|password|secret)["']?\s*[:=]\s*["'][^\r\n"']{8,}["']/i.test(changes.join(''))
   return {
     patch, added, removed,
