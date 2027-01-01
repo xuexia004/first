@@ -29,7 +29,7 @@ flowchart LR
 | --- | --- |
 | **Discover** | 按仓库、Issue、语言、主题和活跃度寻找贡献机会，核查已有 Issue 与 PR。 |
 | **Investigate** | CodeGraph + Pi 调查固定提交中的符号、调用关系和源码行；保留可读的调查报告。 |
-| **Build & verify** | 编辑多文件差异、导出补丁、记录独立回归结果，并跟进任务状态。 |
+| **Build & verify** | 编辑多文件差异，带着未提交的修改交给本机 Codex，收回后继续编辑或独立复测。 |
 | **Review & contribute** | 核对贡献指南、已有工作和测试证据，准备英文草稿；最终由用户在 GitHub 审核并发布。 |
 
 ## Quick start
@@ -104,6 +104,7 @@ npm run build
 | Guide | Purpose |
 | --- | --- |
 | [完整使用与部署指南](USER_GUIDE.md) | 原有详细说明，包括登录、配置、数据边界、部署与回归方法 |
+| [本机 Codex 与独立复测](USER_GUIDE.md#交给本机-codex-处理复杂-issue) | 网页与本机双向移交、跟踪任务、复核结果 |
 | [v0.7.0 源码调查与案例](docs/launch-0.7.0.md) | CodeGraph、Pi、固定版本证据与局限 |
 | [v0.6.0 与 mypy 实测](docs/launch-0.6.0.md) | 历史发布记录 |
 | [v0.5.0 验收](docs/launch-0.5.0.md) · [性能基线](docs/launch-0.4.1.md) | 修复与历史评估 |

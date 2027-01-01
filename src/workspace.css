@@ -75,6 +75,7 @@
   z-index: 1;
 }
 .flow-footer {
+  flex-wrap: wrap;
   gap: 18px;
   justify-content: flex-end;
   margin: 22px 0;
@@ -163,6 +164,25 @@
   font-size: 14px;
 }
 .codex-actions > span { color: var(--muted); }
+.local-job, .run-inputs {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.local-job {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 18px;
+}
+.local-job .codex-actions > svg { color: var(--accent); width: 18px; }
+.local-job .ref, .local-job .error { margin: 0; overflow-wrap: anywhere; }
+.local-job .btn, .run-inputs .text-btn { justify-self: start; }
+.external-tests details { font-size: 14px; overflow-wrap: anywhere; padding: 6px 0; }
+.external-tests summary { cursor: pointer; }
+.external-tests p { white-space: pre-wrap; }
+.flow-footer .preparation-gap { color: var(--accent); font-size: 14px; }
 .codex-launch > .codex-actions:first-child > svg { color: var(--accent); }
 .codex-launch > .codex-actions:first-child > button { margin-left: auto; }
 .codex-grid .panel-inner { overflow-wrap: anywhere; }

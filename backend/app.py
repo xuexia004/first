@@ -50,6 +50,8 @@ async def lifespan(app):
         stop.set()
         if task:
             await task
+        if hasattr(app.state, "local_jobs"):
+            await run_in_threadpool(app.state.local_jobs.close)
         engine = getattr(app.state, "account_engine", None)
         if engine is not None:
             await run_in_threadpool(engine.dispose)
@@ -77,11 +79,12 @@ async def payload(request, path):
     if len(media) != 1 or media[0].split(";")[0].strip().lower() != "application/json":
         raise ScanError(415, "请使用 application/json。")
     body = bytearray()
+    limit = 4 * 1024 * 1024 if path == "/api/local-jobs" else server.BODY_LIMIT
     try:
         async with asyncio.timeout(15):
             async for chunk in request.stream():
-                if len(body) + len(chunk) > server.BODY_LIMIT:
-                    raise ScanError(413, "请求正文不能超过 300 KiB。")
+                if len(body) + len(chunk) > limit:
+                    raise ScanError(413, f"请求正文不能超过 {limit // 1024} KiB。")
                 body.extend(chunk)
         data = json.loads(body.decode(), object_pairs_hook=_unique_fields)
         # Reject non-finite values and unpaired Unicode surrogates at the boundary.
@@ -93,6 +96,7 @@ async def payload(request, path):
     if not isinstance(data, dict):
         raise ScanError(400, "请求正文必须是 JSON 对象。")
     allowed = {
+        "/api/local-jobs": {"action", "id", "spec"},
         "/api/codex/result": {"id"},
         "/api/graph": {"repo", "ref", "action", "terms", "id"},
         "/api/agent": {"messages", "context", "tools", "provider"},
@@ -147,6 +151,19 @@ def create_app(local_dir=None):
 
     if local_dir is not None:
         from backend.codex_results import check_local_request, read_result
+
+        if hasattr(app.state, "local_identity"):
+            from backend.local_jobs import LocalJobs
+            app.state.local_jobs = LocalJobs(local_dir)
+
+            @app.post("/api/local-jobs")
+            async def local_job(request: Request):
+                check_local_request(request)
+                actor = await run_in_threadpool(app.state.local_identity, request)
+                if isinstance(actor, Response):
+                    return actor
+                data = await payload(request, "/api/local-jobs")
+                return await run_in_threadpool(app.state.local_jobs.request, actor[0], data)
 
         @app.post("/api/codex/result")
         async def codex_result(request: Request):

@@ -50,6 +50,8 @@ class PublicGZip(GZipMiddleware):
 
 def budget(path):
     # Per minute, per client. Separate login, expensive work, and normal session polling.
+    if path == "/api/local-jobs":
+        return "local-jobs", 120
     if path == "/api/contributing":
         return "contributing", 10
     if path in ("/api/search", "/api/scan", "/api/discover", "/api/repositories", "/api/star-repos", "/api/related-prs"):

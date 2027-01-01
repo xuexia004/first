@@ -21,6 +21,9 @@ export async function patchHash(patch: string) {
 // report success with every unittest case skipped. Keep the raw text intact.
 function testGap(output: string) {
   const text = output.replace(/\x1b\[[0-9;]*m/g, '')
+  const node = /^(?:#|ℹ)\s+tests\s+(\d+)\s*$/m.exec(text)
+  if (node?.[1] === '0') return 'empty'
+  if (node && /^(?:#|ℹ)\s+pass\s+0\s*$/m.test(text)) return 'skipped'
   if (/\b(?:Ran 0 tests|no tests ran|collected 0 items)\b/i.test(text)) return 'empty'
   const runs = [...text.matchAll(/\bRan (\d+) tests?\b[^\r\n]{0,80}?\s+OK\b(?:[ \t]*\(([^)\r\n]*)\))?/g)]
   if (runs.length && runs.every(([, count, stats]) => /\bskipped=(\d+)\b/.exec(stats ?? '')?.[1] === count))
@@ -30,6 +33,17 @@ function testGap(output: string) {
 export function importedTestGap(work: Work) {
   if ((work.origin === 'docker' || work.origin === 'local') && work.exits?.after === 0)
     return testGap(work.after ?? '')
+}
+
+export function verificationSummary(work: Work) {
+  if (!work.exits || work.outcome !== 'pass' || importedTestGap(work) ||
+      !['docker', 'local'].includes(work.origin ?? '') || work.exits.after !== 0) return
+  // Only include known public commands. Never copy command arguments or raw logs.
+  const command = ['python -B -m unittest discover -s tests', 'python -m unittest discover -s tests', 'node --test']
+    .find(c => c === work.command)
+  const check = command ? 'Running ' + command : 'The independent check'
+  return check + ' returned exit code ' + work.exits.before +
+    ' on the baseline. The patched revision passed the check (exit code 0).'
 }
 
 export async function parseRun(raw: string, work: Work): Promise<Partial<Work>> {

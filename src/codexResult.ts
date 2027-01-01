@@ -7,6 +7,8 @@ export type CodexTask = Binding & {
   baseBranch: string
   title: string
   prompt: string
+  initialPatch?: string
+  initialSha256?: string
 }
 export type CodexResult = Binding & {
   schema: 'contriblens.codex.result.v1'
@@ -15,7 +17,7 @@ export type CodexResult = Binding & {
   paths: string[]
   summary: string
   verification: string
-  tests: { command: string; status: 'passed' | 'failed' | 'skipped'; detail: string }[]
+  tests: { command: string; status: 'passed' | 'failed' | 'skipped'; detail: string; stage?: 'baseline' | 'regression' | 'other' }[]
   risks: string[]
   mode: 'codex' | 'manual'
 }
@@ -128,7 +130,9 @@ export async function parseCodexResult(text: string, task: CodexTask): Promise<C
     throw Error('测试或风险列表格式错误或过长。')
   const tests = d.tests.map((t: CodexResult['tests'][number]) => {
     if (!['passed', 'failed', 'skipped'].includes(t?.status)) throw Error('测试状态无效。')
-    return { command: field(t.command, 1000), status: t.status, detail: field(t.detail, 2000, true) }
+    if (t.stage !== undefined && !['baseline', 'regression', 'other'].includes(t.stage)) throw Error('测试阶段无效。')
+    return { command: field(t.command, 1000), status: t.status, detail: field(t.detail, 2000, true),
+      ...(t.stage && { stage: t.stage }) }
   })
   const verification = field(d.verification, 1000, true)
   const warning = evidenceWarning(verification)

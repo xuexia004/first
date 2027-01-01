@@ -389,6 +389,10 @@ export function contributionTools(
     '生成差异并检查',
     '检查当前改动、静态问题及已有回归记录。演示会对比文档修改前后。',
     async (signal) => {
+      if (work.check?.jobId) {
+        findings.next = 3
+        return '已提交独立复测，请在回归验证页查看结果或停止任务。'
+      }
       if (work.codex) {
         findings.next = work.codex.report ? 3 : 2
         return work.codex.report ? '已校验外部任务和补丁，请独立复核测试。' : '等待回收 Codex 结果。'

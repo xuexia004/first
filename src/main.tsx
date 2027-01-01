@@ -901,6 +901,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           <Workspace
             committed={sync.committed}
             localCodex={account.localCodex}
+            jobToken={account.local && account.localCodex ? account.session?.csrf : undefined}
             cleanupSession={account.local && account.session?.user.id.match(/^\d+$/) ? account.session : undefined}
             onStatus={onStatus}
             key={issueId(review)}

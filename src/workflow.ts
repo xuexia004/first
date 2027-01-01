@@ -1,4 +1,5 @@
 import { importedTestGap, patchHash } from './verification.ts'
+import { webPatch } from './handoff.ts'
 import type { Issue } from './types'
 import type { Note } from './model'
 import type { Thread } from './discovery'
@@ -14,12 +15,14 @@ export type StatusListener = (issue: Issue, thread?: Thread) => void
 type RunNotes = { command?: string; before?: string; after?: string }
 export type WorkFile = {
   path: string
+  fileChange?: 'add' | 'add-x' | 'delete' | 'delete-x'
   sourceLine?: number
   original: string
   edited?: string
   url?: string
 }
 export type Check = {
+  jobId?: string
   paths?: string[]
   patch: string
   digest?: string
@@ -30,6 +33,7 @@ export type Check = {
   result?: Run
 }
 export type Work = {
+  fileChange?: WorkFile['fileChange']
   codex?: import('./codexTask').CodexWork
   graph?: import('./graphTypes').GraphReport
   otherFiles?: WorkFile[]
@@ -69,7 +73,7 @@ export interface StageProps {
   update: (patch: Partial<Work>) => void
   toast: (message: string) => void
 }
-export type StepProps = StageProps & { go: (step: Stage) => void }
+export type StepProps = StageProps & { go: (step: Stage) => void; jobToken?: string }
 export type Context = {
   branch: string
   ref: string
@@ -140,10 +144,30 @@ export function progress(work: Work, verified: number[], issue: Issue) {
   const passed = !!work.check?.checks.length && work.check.checks.every((c) => c.passed)
   const step4 =
     step3 &&
-    passed && !importedTestGap(work) &&
+    passed && !work.check?.jobId && !importedTestGap(work) &&
     !!work.after?.trim() && !evidenceWarning(work.publicVerification) && (!work.codex || !!work.publicVerification?.trim()) &&
     ((work.outcome === 'pass' && !!work.command?.trim()) || work.outcome === 'skip')
   return [step1, step2, step3, step4, !!work.pr?.tracked]
+}
+
+export function preparationGap(w: Work, done: boolean[]): [Stage, string, string?] | undefined {
+  if (!done[0]) return [0, '完成 Issue 证据核对']
+  if (!done[1]) {
+    if (w.codex && !w.codex.report) return [2, w.codex.jobId ? '查看 Codex 任务' : '审阅并接收 Codex 补丁']
+    if (!w.path && !w.codex) return [1, '选择要修改的文件']
+    if (!w.summary?.trim()) return [w.codex ? 3 : 1, '补充修改摘要']
+    return [1, '重新核对任务基线']
+  }
+  if (done[3]) return
+  if (!w.check?.patch) return [2, '生成补丁']
+  if (w.check.jobId) return [3, '查看独立复测进度']
+  if (!w.check.checks.length || w.check.checks.some(c => !c.passed)) return [2, '修复补丁检查问题']
+  if (importedTestGap(w)) return [3, '没有有效用例，请重新验证']
+  if (w.outcome === 'fail') return [3, '复测未通过，查看记录']
+  if (!w.before?.trim() || !w.after?.trim() || !w.outcome) return [3, '补齐修改前后记录和结论']
+  if (w.outcome === 'pass' && !w.command?.trim()) return [3, '补充验证命令']
+  if (evidenceWarning(w.publicVerification)) return [3, '检查公开验证摘要', 'public-verification']
+  if (w.codex && !w.publicVerification?.trim()) return [3, '补充英文公开验证摘要', 'public-verification']
 }
 
 export const resetRun: Partial<Work> = {
@@ -213,8 +237,8 @@ export function saveFile(filename: string, text: string) {
 
 export function workFiles(w: Work): WorkFile[] {
   if (!w.path || w.original === undefined) return []
-  const { path, original, url, sourceLine, edited } = w
-  return [{ path, original, url, sourceLine, edited }, ...(w.otherFiles ?? [])]
+  const { path, original, url, sourceLine, edited, fileChange } = w
+  return [{ path, original, url, sourceLine, edited, fileChange }, ...(w.otherFiles ?? [])]
 }
 
 export function modifiedFiles(w: Work) {
@@ -224,7 +248,7 @@ export function modifiedFiles(w: Work) {
 export function switchFile(w: Work, file: WorkFile): Partial<Work> {
   // Only the active file changes. Reorder neither the patch nor the review basis.
   const remaining = workFiles(w).filter((f) => f.path !== file.path)
-  return { ...file, edited: file.edited, url: file.url, sourceLine: file.sourceLine,
+  return { ...file, edited: file.edited, url: file.url, sourceLine: file.sourceLine, fileChange: file.fileChange,
     otherFiles: remaining, suggested: undefined }
 }
 
@@ -233,7 +257,8 @@ export function switchFile(w: Work, file: WorkFile): Partial<Work> {
 export function recheckedWork(previous: Work, base: Work, check: Check): Work {
   const same = previous.ref === base.ref && previous.check?.patch === check.patch &&
     previous.command === base.command && previous.before === base.before
-  return { ...base, ...(!same && resetRun), check }
+  return { ...base, ...(!same && resetRun),
+    check: same && previous.check?.jobId ? { ...check, jobId: previous.check.jobId } : check }
 }
 
 export async function checkFile(issue: Issue, w: Work, edited: string, signal?: AbortSignal) {
@@ -253,9 +278,11 @@ export async function checkFile(issue: Issue, w: Work, edited: string, signal?: 
     result.paths!.push(file.path)
     result.added += check.added
     result.removed += check.removed
-    result.patch += check.patch
+    result.patch += webPatch(file, check.patch, files.some(f => !!f.fileChange))
     if (new TextEncoder().encode(result.patch).length > 1024 * 1024) throw Error('合并补丁超过 1 MiB，请拆分改动。')
-    result.checks.push(...check.checks.map((item) => files.length > 1
+    const checks = file.fileChange?.startsWith('delete') && !file.edited
+      ? check.checks.filter(item => !item.name.endsWith('语法')) : check.checks
+    result.checks.push(...checks.map((item) => files.length > 1
       ? { ...item, name: file.path + ' · ' + item.name } : item))
   }
   if (crypto.subtle) result.digest = await patchHash(result.patch)

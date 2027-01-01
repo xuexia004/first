@@ -23,28 +23,48 @@ import threading
 import uuid
 
 from lab import validate_path
+from contriblens_codex import MAX_PATCH as MAX_GIT_PATCH, validate_patch_path
 
 MAX_PATCH = 1024 * 1024
 MAX_FILES = 8
 HUNK = re.compile(rb"@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@(?: .*)?\n")
 
 
-def _patch_paths(patch):
-    """Accept concatenated unified diffs for distinct, existing UTF-8 files only."""
-    if not patch or len(patch) > MAX_PATCH or b"\0" in patch:
-        raise ValueError("请选择非空的 ContribLens 文本补丁（最多 1 MiB）。")
+def _patch_paths(patch, *, changes=None):
+    """Accept web unified diffs and ordinary Git text patches, never renames or links."""
+    git_format = patch.startswith(b"diff --git ")
+    if not patch or len(patch) > (MAX_GIT_PATCH if git_format else MAX_PATCH) or b"\0" in patch:
+        raise ValueError("网页补丁限 1 MiB，Git 文本补丁限 2 MiB。")
     patch.decode("utf-8")
     stream = io.BytesIO(patch)
     line = stream.readline()
     paths = []
     while line:
-        if not line.startswith(b"--- a/") or stream.readline() != b"+++ b/" + line[6:]:
-            raise ValueError("补丁只能修改已有文件，不支持新增、删除、重命名或更改文件模式。")
-        path = line[6:-1].decode("utf-8")
+        header = line if line.startswith(b"diff --git ") else None
+        operation = "edit"
+        if header:
+            line = stream.readline()
+            mode = re.fullmatch(rb"(new file|deleted file) mode 100(?:644|755)\n", line)
+            if mode:
+                operation = "add" if mode[1] == b"new file" else "delete"
+                line = stream.readline()
+            if re.fullmatch(rb"index [0-9a-f]{4,64}\.\.[0-9a-f]{4,64}(?: 100(?:644|755))?\n", line):
+                line = stream.readline()
+        old = line.removesuffix(b"\n").removesuffix(b"\t")
+        new = stream.readline().removesuffix(b"\n").removesuffix(b"\t")
+        name = (new if operation == "add" else old)[6:]
+        if (old != (b"--- /dev/null" if operation == "add" else b"--- a/" + name)
+                or new != (b"+++ /dev/null" if operation == "delete" else b"+++ b/" + name)
+                or header and header != b"diff --git a/" + name + b" b/" + name + b"\n"):
+            raise ValueError("补丁路径或操作不一致，不支持重命名、链接或修改文件权限。")
+        path = name.decode("utf-8")
         validate_path(path)
-        if path in paths or len(paths) >= MAX_FILES:
-            raise ValueError("补丁最多修改 8 个文件，同一路径不能重复。")
+        validate_patch_path(path)
+        if path.casefold() in {p.casefold() for p in paths} or len(paths) >= (100 if git_format else MAX_FILES):
+            raise ValueError("网页补丁最多 8 个文件，Git 补丁最多 100 个文件，路径不能重复。")
         paths.append(path)
+        if changes is not None:
+            changes[path] = operation
         line = stream.readline()
         if not line.startswith(b"@@ "):
             raise ValueError("缺少文本补丁内容。")
@@ -55,6 +75,8 @@ def _patch_paths(patch):
             # A source line can itself look like a file header. Count each
             # side of the hunk instead of splitting on '---' or '+++'.
             old, new = (int(n or b"1") for n in hunk.groups())
+            if (operation == "add" and old) or (operation == "delete" and new):
+                raise ValueError("新增或删除文件的补丁内容无效。")
             line = stream.readline()
             while old or new:
                 if line[:1] not in (b" ", b"-", b"+"):
@@ -117,6 +139,9 @@ def _export_head(repo, dest):
 def _no_tests(output):
     """unittest counts skipped cases in 'Ran' and can exit zero without running a test."""
     text = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    node = re.search(r"^(?:#|ℹ)\s+tests\s+(\d+)\s*$", text, re.M)
+    if node and (node[1] == "0" or re.search(r"^(?:#|ℹ)\s+pass\s+0\s*$", text, re.M)):
+        return True
     if re.search(r"\b(?:Ran 0 tests|no tests ran|collected 0 items)\b", text, re.I):
         return True
     runs = re.findall(r"\bRan (\d+) tests?\b[^\r\n]{0,80}?\s+OK\b(?:[ \t]*\(([^)\r\n]*)\))?", text)
@@ -126,8 +151,10 @@ def _no_tests(output):
     )
 
 
-def _run_container(directory, image, command):
+def _run_container(directory, image, command, *, on_container=None):
     name = "contriblens-" + uuid.uuid4().hex
+    if on_container:
+        on_container(name)
     # No bind mount, inherited environment, implicit image pull or host command.
     args = [
         "docker", "run", "--rm", "--name", name, "--pull=never", "--network=none",
@@ -197,7 +224,8 @@ def _run_local(source, command, expected, artifact):
         return {"passed": passed, "exitCode": run.returncode, "output": output, "assertions": checks}
 
 
-def verify(repo, patch, image, command, *, local=False, expected=None, artifact=None):
+def verify(repo, patch, image, command, *, local=False, expected=None, artifact=None, progress=None,
+           on_container=None):
     if not command or not command[0] or command[0].startswith("-"):
         raise ValueError("请在 -- 后显式指定要运行的回归命令。")
     if local:
@@ -209,12 +237,17 @@ def verify(repo, patch, image, command, *, local=False, expected=None, artifact=
         raise ValueError("产物断言仅适用于 --local 模式。")
     elif not image or image.startswith("-") or any(c.isspace() for c in image):
         raise ValueError("请输入本地镜像名称。")
-    paths = _patch_paths(patch)
+    changes = {}
+    paths = _patch_paths(patch, changes=changes)
     with tempfile.TemporaryDirectory(prefix="contriblens-") as tmp:
         directory = Path(tmp)
         commit = _export_head(repo.resolve(), directory)
         for path in paths:
             target = directory / path
+            if changes[path] == "add":
+                if target.exists() or target.is_symlink():
+                    raise ValueError("新增目标在基线中已存在。")
+                continue
             if not target.is_file() or target.is_symlink():
                 raise ValueError("补丁目标必须是 HEAD 中可供测试的普通文件。")
             original = target.read_bytes()
@@ -231,10 +264,16 @@ def verify(repo, patch, image, command, *, local=False, expected=None, artifact=
         def run():
             if local:
                 return _run_local(directory, command, expected, artifact)
+            if on_container:
+                return _run_container(directory, image, command, on_container=on_container)
             return _run_container(directory, image, command)
 
+        if progress:
+            progress("baseline")
         baseline = run()
         _git(directory, "apply", "-", data=patch)
+        if progress:
+            progress("regression")
         result = run()
     return {
         "version": 2 if local else 1, "commit": commit, "patchSha256": hashlib.sha256(patch).hexdigest(),
@@ -258,7 +297,7 @@ def main():
         if args.output.exists():
             raise ValueError("结果文件已存在，请指定新路径。")
         with args.patch.open("rb") as handle:
-            patch = handle.read(MAX_PATCH + 1)
+            patch = handle.read(MAX_GIT_PATCH + 1)
         command = args.command[1:] if args.command[:1] == ["--"] else args.command
         record = verify(args.repo, patch, args.image, command, local=args.local,
                         expected=args.expect_output, artifact=args.expect_file)

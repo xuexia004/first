@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { evidenceWarning } from './prDraft'
 import { editorText, restoreLineEndings } from './editorText'
-import { downloadName, importedTestGap, parseRun } from './verification'
+import { downloadName, importedTestGap, parseRun, verificationSummary } from './verification'
+import { ExternalTests, LocalJob } from './LocalJob'
 import { Select } from './SelectMenu'
 import { useModelProviders } from './modelProviders'
 import {
@@ -252,6 +253,7 @@ export function Investigation({ issue, work: w, update, toast, stale }: StepProp
       branch: preview.branch,
       ref: preview.ref,
       path: preview.path,
+      fileChange: undefined,
       sourceLine: range,
       original: preview.content,
       url: preview.url,
@@ -707,6 +709,8 @@ export function Changes(props: StepProps & { committed: CommitCheck }) {
             )}
           </div>
         )}
+        {w.fileChange && <p className="ref">{w.fileChange.startsWith('add') ? '新增文件' :
+          edited ? '已恢复文件，将保留当前编辑' : '删除文件 · 输入内容可恢复'}</p>}
         <div className="subtabs">
           <button aria-pressed={mode === 'original'} onClick={() => setMode('original')}>
             原文
@@ -807,7 +811,7 @@ function DiffLines({ text }: { text: string }) {
   )
 }
 
-export function Verification({ issue, work: w, update, go }: StepProps) {
+export function Verification({ issue, work: w, update, go, jobToken, stale }: StepProps) {
   const { busy, run, status } = useJob()
   const file = useRef<HTMLInputElement>(null)
   const [record, setRecord] = useState('')
@@ -816,6 +820,11 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
   const check = w.check
   const gap = importedTestGap(w)
   const outcome = gap ? undefined : w.outcome
+  function acceptRun(data: Partial<Work>) {
+    update({ ...data, check: { ...check, jobId: undefined },
+      ...((w.before || w.after) && { previousRun: { before: w.before, after: w.after, command: w.command } }) })
+    setRecord('')
+  }
   function importRun(input: Blob) {
     run(
       '核对回归记录',
@@ -823,7 +832,7 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
         if (input.size > 256000) throw Error('记录过大，请导入 CLI 生成的 JSON 文件。')
         return parseRun(await input.text(), w)
       },
-      data => { update(data); setRecord('') },
+      acceptRun,
     )
   }
   return (
@@ -854,7 +863,7 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
         title="回归验证"
         tools={
           <span className={'result ' + outcome}>
-            {gap ? '未验证' : outcome === 'pass'
+            {check.jobId ? '查看本机复测' : gap ? '未验证' : outcome === 'pass'
               ? '已通过'
               : outcome === 'fail'
                 ? '未通过'
@@ -876,19 +885,27 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
         ) : (
           <>
             {w.codex?.report ? <>
-            <p className="explain">已核对任务与补丁。请在相同基线上独立复测，填写下方记录。外部报告不会自动标记通过。</p>
+            <p className="explain">已核对任务与补丁。请在相同基线上独立复测。外部报告不会自动标记通过。</p>
+            <button className="text-btn" onClick={() => go(2)}>查看任务包与继续编辑</button>
             <details>
               <summary>查看外部测试和风险 · {w.codex.report.tests.length} 条测试记录</summary>
-              {w.codex.report.tests.map((t, k) => <pre className="log" key={k}>{t.status} · {t.command}{'\n'}{t.detail}</pre>)}
+              <ExternalTests tests={w.codex.report.tests} />
               {w.codex.report.risks.map((r, k) => <p className="pr-alert" key={k}>{r}</p>)}
             </details>
             <label className="work-field">修改摘要
               <textarea maxLength={2000} value={w.summary ?? ''} onChange={e => update({ summary: e.target.value })} />
             </label>
-            </> : <>
+            </> : null}
+            {jobToken && w.ref && check.digest && <LocalJob token={jobToken} id={check.jobId}
+              disabled={busy || stale || !!w.pr?.tracked || check.checks.some(c => !c.passed)}
+              spec={{ kind: 'verify', repo: issue.repo, issue: issue.number, baseSha: w.ref,
+                patch: check.patch, patchSha256: check.digest }}
+              saveId={jobId => update({ check: { ...check, jobId } })}
+              receive={async raw => acceptRun(await parseRun(raw, w))} />}
+            <fieldset className="run-inputs" disabled={!!jobToken && !!check.jobId}>
             <p className="explain">
               请导入容器或本机验证记录，也可以手动填写。
-              验证命令和原始记录仅保存在本机。公开说明请在 PR 草稿中另写。
+              只把下方的公开摘要写入 PR 草稿。
             </p>
             <button className="btn" disabled={busy} onClick={() => file.current?.click()}>
               <Upload />
@@ -938,7 +955,6 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
                 {downloadName(issue, w.ref, 'patch', w.check?.digest)}，再执行 git apply {downloadName(issue, w.ref, 'patch', w.check?.digest)}，检查、提交并推送。
               </p>
             </details>
-            </>}
             <p className="run-origin">
               {w.origin === 'docker' ? '容器记录 · 提交及补丁匹配' : w.origin === 'local' ? '本机记录 · 提交、补丁与断言匹配' : '手动记录'}
             </p>
@@ -990,9 +1006,12 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
               ))}
             </div>
             {outcome && <>
+              {outcome === 'pass' && !w.publicVerification?.trim() && verificationSummary(w) &&
+                <button className="text-btn" onClick={() => update({ publicVerification: verificationSummary(w) })}>
+                  根据复测记录填入英文摘要</button>}
               <label className="work-field">
                 公开验证摘要（英文）{w.codex && <span aria-hidden="true"> *</span>}
-                <textarea maxLength={900} value={w.publicVerification ?? ''}
+                <textarea id="public-verification" maxLength={900} value={w.publicVerification ?? ''}
                   placeholder="Describe what failed before the change and what passed afterwards."
                   onChange={e => update({ publicVerification: e.target.value })} />
               </label>
@@ -1005,6 +1024,7 @@ export function Verification({ issue, work: w, update, go }: StepProps) {
                 合并后关闭此 Issue（Fixes #{issue.number}）
               </label>
             </>}
+            </fieldset>
           </>
         )}
       </Panel>

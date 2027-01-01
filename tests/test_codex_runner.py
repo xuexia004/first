@@ -8,11 +8,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import contriblens_codex as runner
+import contriblens_cli as cli
 
 
 REPORT = {
@@ -54,6 +56,47 @@ class RunnerTests(unittest.TestCase):
     def run_task(self, *args):
         runner.main([str(self.source), "--repo", str(self.repo), *args])
         return json.loads(self.out.read_text(encoding="utf-8"))
+
+    def test_web_handoff_collect_and_independent_verify(self):
+        self.git("config", "core.autocrlf", "false")
+        source = ("--- a/code.py\n+++ b/code.py\n@@ -1 +1 @@\n-print(0)\n"
+                  "\\ No newline at end of file\n+print(1)\n")
+        task = dict(self.task, initialPatch=source, initialSha256=hashlib.sha256(source.encode()).hexdigest())
+        with self.assertRaises(ValueError):
+            runner.validate_task(dict(task, initialSha256="0" * 64))
+        runner.apply_initial(self.repo, runner.validate_task(task))
+        self.assertEqual(self.code.read_bytes(), b"print(1)\n")
+        (self.repo / "stale.txt").unlink()
+        tests = self.repo / "tests"
+        tests.mkdir()
+        (tests / "test.py").write_bytes(b"tested\n")
+        details = dict(REPORT, tests=[dict(REPORT["tests"][0], stage="regression")])
+        result = json.loads(runner.result_bytes(self.repo, task, details, "codex"))
+        self.assertEqual(result["tests"][0]["stage"], "regression")
+        self.assertCountEqual(result["paths"], ["code.py", "stale.txt", "tests/test.py"])
+        steps = []
+        cmd = [sys.executable, "-c",
+               "from pathlib import Path; assert not Path('stale.txt').exists();"
+               "assert Path('tests/test.py').read_bytes()==b'tested'+bytes([10]);"
+               "exec(Path('code.py').read_text())"]
+        record = cli.verify(self.repo, result["patch"].encode(), None, cmd,
+                            local=True, expected="1", progress=steps.append)
+        self.assertEqual(steps, ["baseline", "regression"])
+        self.assertFalse(record["baseline"]["passed"])
+        self.assertTrue(record["result"]["passed"], record)
+        self.assertEqual(record["patchSha256"], result["patchSha256"])
+        self.assertEqual(record["commit"], task["baseSha"])
+
+    def test_git_patch_rejects_ambiguous_operations_and_empty_node_runs(self):
+        valid = b"diff --git a/a b/a\nnew file mode 100644\n--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+ok\n"
+        self.assertEqual(cli._patch_paths(valid), ["a"])
+        for bad in (valid.replace(b"100644", b"120000"), valid.replace(b"b/a", b"b/b", 1),
+                    valid.replace(b"b/a", b"b/../a"), valid + valid):
+            with self.assertRaises(ValueError):
+                cli._patch_paths(bad)
+        self.assertTrue(cli._no_tests("# tests 0\n# pass 0\n"))
+        self.assertTrue(cli._no_tests("ℹ tests 2\nℹ pass 0\nℹ skipped 2"))
+        self.assertFalse(cli._no_tests("# tests 2\n# pass 1\n# skipped 1\n"))
 
     def test_collect_partial_staging_add_delete_no_final_newline(self):
         self.git("config", "core.autocrlf", "false")
@@ -255,6 +298,29 @@ class RunnerTests(unittest.TestCase):
                        {"risks": ["risk"] * 21}, {"summary": "a" * 2001}]:
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 runner.validate_report({**REPORT, **fields})
+
+    def test_background_runner_consumes_only_completed_event_types(self):
+        def spawn(args, **kwargs):
+            self.assertEqual(args[-2:], ["--json", "-"])
+            self.assertEqual(args[args.index("--sandbox") + 1], "workspace-write")
+            self.assertNotIn("shell", kwargs)
+            self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+            report = Path(args[args.index("--output-last-message") + 1])
+            report.write_text(json.dumps(REPORT), encoding="utf-8")
+            proc = MagicMock(returncode=0)
+            proc.__enter__.return_value = proc
+            proc.stdout = [
+                b'not-json\n',
+                b'{"type":"item.started","item":{"type":"command_execution"}}\n',
+                b'{"type":"item.completed","item":{"type":"command_execution","command":"PRIVATE"}}\n',
+                b'{"type":"item.completed","item":{"type":"agent_message","text":"PRIVATE"}}\n',
+                b'{"type":"item.completed","item":{"type":"file_change"}}\n',
+            ]
+            return proc
+        events = []
+        with patch.object(shutil, "which", return_value="fake"), patch.object(subprocess, "Popen", side_effect=spawn):
+            self.assertEqual(runner.run_codex(self.repo, self.task, 1, progress=events.append), REPORT)
+        self.assertEqual(events, ["command_execution", "file_change"])
 
     def test_runner_uses_stdin_sandbox_and_schema_no_agent_failure_as_success(self):
         self.enterContext(patch.dict(os.environ, {"GITHUB_TOKEN": "private", "GIT_DIR": "/outer",

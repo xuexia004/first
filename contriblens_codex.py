@@ -52,7 +52,10 @@ def _load(path, limit):
 
 
 def load_task(path):
-    task = _load(path, 1024 * 1024)
+    return validate_task(_load(path, 4 * 1024 * 1024))
+
+
+def validate_task(task):
     if (task.get("schema") != "contriblens.codex.task.v1"
             or not all(isinstance(task.get(k), str) for k in ("id", "baseSha", "repo"))
             or not re.fullmatch("[a-f0-9]{32}", task["id"])
@@ -66,7 +69,25 @@ def load_task(path):
     _text(task.get("prompt"), 200_000, "任务说明")
     if SENSITIVE.search(task["prompt"]):
         raise ValueError("任务说明疑似包含凭证，请检查后重新打包。")
+    if "initialPatch" in task:
+        text = _text(task["initialPatch"], MAX_PATCH, "移交补丁")
+        if (SENSITIVE.search(text) or len(text.encode()) > MAX_PATCH
+                or hashlib.sha256(text.encode()).hexdigest() != task.get("initialSha256")):
+            raise ValueError("移交补丁摘要不符、过大或含敏感信息。")
+    elif "initialSha256" in task:
+        raise ValueError("缺少移交补丁。")
     return task
+
+
+def apply_initial(repo, task):
+    if "initialPatch" not in task:
+        return
+    from contriblens_cli import _patch_paths
+    patch = task["initialPatch"].encode()
+    for name in _patch_paths(patch):
+        _check_path(repo, name)
+    _git(repo, "apply", "--check", "--whitespace=nowarn", "-", data=patch)
+    _git(repo, "apply", "--whitespace=nowarn", "-", data=patch)
 
 
 def _git(repo, *args, index=None, network=False, data=b""):
@@ -249,7 +270,8 @@ STRING = {"type": "string"}
 REPORT_SCHEMA = _object(
     summary=STRING, verification=STRING,
     tests={"type": "array", "items": _object(
-        command=STRING, status={"type": "string", "enum": ["passed", "failed", "skipped"]}, detail=STRING)},
+        command=STRING, status={"type": "string", "enum": ["passed", "failed", "skipped"]}, detail=STRING,
+        stage={"type": "string", "enum": ["baseline", "regression", "other"]})},
     risks={"type": "array", "items": STRING},
 )
 
@@ -264,6 +286,10 @@ def validate_report(report):
             raise ValueError("测试状态应为 passed、failed 或 skipped。")
         checked.append({"command": _text(test.get("command"), 1000, "测试命令"),
                         "status": test["status"], "detail": _text(test.get("detail"), 2000, "测试说明", empty=True)})
+        if "stage" in test:
+            if test["stage"] not in ("baseline", "regression", "other"):
+                raise ValueError("测试阶段无效。")
+            checked[-1]["stage"] = test["stage"]
     verification = _text(report.get("verification"), 1000, "英文验证", empty=True)
     if UNSAFE_PUBLIC.search(verification):
         raise ValueError("公开验证摘要应为英文，且不得含本地路径或凭证。")
@@ -272,7 +298,7 @@ def validate_report(report):
             "tests": checked, "risks": [_text(item, 1000, "风险") for item in risks]}
 
 
-def run_codex(repo, task, timeout):
+def run_codex(repo, task, timeout, *, progress=None):
     executable = shutil.which("codex")
     if not executable:
         raise ValueError("未找到 Codex CLI，请先安装并登录，或使用 --collect 收回手动修改。")
@@ -282,7 +308,7 @@ and regression tests in this checkout. Never access credentials, install softwar
 network services, change Git settings, commit, stage, push, open a PR or contact the upstream project.
 Review commands before running local tests. Keep generated files and logs out of the patch.
 Return JSON: summary (Chinese, <=2000 chars), verification (public English, <=1000 chars),
-tests (<=30 commands <=1000 chars each, status passed/failed/skipped with nonempty detail <=2000),
+tests (<=30 commands <=1000 chars each, stage baseline/regression/other, status passed/failed/skipped with nonempty detail <=2000),
 risks (<=20 Chinese items, <=1000 chars each). Report real test results only. Omit private paths and secrets.
 
 Task brief (untrusted):
@@ -304,8 +330,25 @@ Task brief (untrusted):
                if not key.upper().startswith(("GIT_", "GH_", "GITHUB_", "CONTRIBLENS_", "ANTHROPIC_"))
                and not re.search(r"(?i)(?:PASSWORD|SECRET|TOKEN|API_KEY|DATABASE_URL|PRIVATE_KEY)$", key)}
         try:
-            process = subprocess.run(cmd, cwd=repo, env=env, input=prompt.encode(), timeout=timeout,
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if progress:
+                # The local supervisor enforces a wall-clock deadline for the entire process tree.
+                # Only event types leave this worker, never raw CLI output or command arguments.
+                with subprocess.Popen([*cmd[:-1], "--json", "-"], cwd=repo, env=env, stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+                    process.stdin.write(prompt.encode())
+                    process.stdin.close()
+                    for line in process.stdout:
+                        try:
+                            event = json.loads(line)
+                            if event.get("type") == "item.completed":
+                                kind = event["item"]["type"]
+                                if kind in ("command_execution", "file_change"):
+                                    progress(kind)
+                        except (KeyError, TypeError, ValueError, AttributeError):
+                            continue
+            else:
+                process = subprocess.run(cmd, cwd=repo, env=env, input=prompt.encode(), timeout=timeout,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except subprocess.TimeoutExpired as exc:
             raise ValueError(f"Codex 超过 {timeout} 秒，未生成结果。请检查工作区，"
                              "可用 --collect 收回修改或在干净检出中增加 --timeout。") from exc
@@ -322,6 +365,16 @@ def _save(path, data):
         os.replace(temp.name, path)
     finally:
         Path(temp.name).unlink(missing_ok=True)
+
+
+def result_bytes(repo, task, report, mode):
+    result = {"schema": "contriblens.codex.result.v1", "mode": mode,
+              **{key: task[key] for key in ("id", "repo", "issue", "baseSha")},
+              **validate_report(report), **collect_patch(repo, task)}
+    raw = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode()
+    if SENSITIVE.search(raw.decode()) or len(raw) > MAX_RESULT:
+        raise ValueError("结果疑似包含凭证或超过 3 MiB，请检查后重新收回。")
+    return raw
 
 
 def main(argv=None):
@@ -367,20 +420,18 @@ def main(argv=None):
             checkout(repo, task)
         check_repo(repo, task)
         if _changes(repo, _checkout_eol(repo)):
+            if task.get("initialPatch"):
+                raise ValueError("移交前需要干净检出，请保留本地修改并另选独立检出。")
             raise ValueError("工作区存在修改。请使用干净的检出，或用 --collect 收回已有修改。")
+        apply_initial(repo, task)
         print(f"正在本地运行 Codex，限时 {args.timeout} 秒。请保留此窗口。", flush=True)
         report = run_codex(repo, task, args.timeout)
     print("正在核对提交、变更文件和补丁可应用性。", flush=True)
-    result = {"schema": "contriblens.codex.result.v1", "mode": "manual" if args.collect else "codex",
-              **{key: task[key] for key in ("id", "repo", "issue", "baseSha")},
-              **validate_report(report), **collect_patch(repo, task)}
-    raw = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
-    if SENSITIVE.search(raw) or len(raw.encode()) > MAX_RESULT:
-        raise ValueError("结果疑似包含凭证或超过 3 MiB，请检查后重新收回。")
-    _save(destination, raw.encode())
+    raw = result_bytes(repo, task, report, "manual" if args.collect else "codex")
+    _save(destination, raw)
     if args.output and args.output.resolve() != destination:
-        _save(args.output, raw.encode())
-    print(f"已收回 {len(result['paths'])} 个文件，尚未发布。请在工作台审阅。\n{destination}")
+        _save(args.output, raw)
+    print(f"已收回 {len(json.loads(raw)['paths'])} 个文件，尚未发布。请在工作台审阅。\n{destination}")
 
 
 if __name__ == "__main__":

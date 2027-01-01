@@ -212,7 +212,7 @@ def install_accounts(app: FastAPI, local_dir=None):
         response.set_cookie(session_cookie, session, max_age=int(SESSION_TTL.total_seconds()), **cookie_args)
         return response
 
-    def authorized(request: Request, operation: Literal["session", "snapshot", "logout", "change", "fork"],
+    def authorized(request: Request, operation: Literal["session", "snapshot", "logout", "change", "local-user"],
                    body: bytearray | None = None):
         raw = request.cookies.get(session_cookie, "")
         features = {"local": True} if local else {}
@@ -262,7 +262,7 @@ def install_accounts(app: FastAPI, local_dir=None):
                     return _error(403, "请求来源无效。")
                 if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
                     return _error(415, "请使用 JSON。")
-                if operation == "fork" and local:
+                if operation == "local-user" and local:
                     return uid, db.get(User, uid).login
                 if operation == "logout":
                     db.delete(session)
@@ -283,7 +283,8 @@ def install_accounts(app: FastAPI, local_dir=None):
 
     if local:
         from . import fork_cleanup
-        fork_cleanup.mount(app, engine, lambda request: authorized(request, "fork"))
+        app.state.local_identity = lambda request: authorized(request, "local-user")
+        fork_cleanup.mount(app, engine, app.state.local_identity)
 
     @app.get("/api/session")
     def current_session(request: Request):

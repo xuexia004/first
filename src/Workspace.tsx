@@ -25,6 +25,7 @@ import { hasRecentFeedback, rememberFeedback, requestPage, requestPR } from './f
 import {
   contributionReport,
   evidenceNotice,
+  preparationGap,
   progress,
   saveFile,
   staleTracking,
@@ -42,6 +43,7 @@ import type { ActiveSession } from './cloudSync'
 type WorkspaceProps = {
   committed: (id: string) => Promise<boolean>
   localCodex?: boolean
+  jobToken?: string
   cleanupSession?: ActiveSession
   issue: Issue
   refresh: () => void
@@ -64,6 +66,8 @@ export function Workspace(props: WorkspaceProps) {
   const notice = evidenceNotice(issue, work)
   const done = progress(work, note?.verified ?? [], issue)
   const ready = !props.refreshing && done.slice(0, 4).every(Boolean)
+  const gap = preparationGap(work, done)
+  const checking = !!(work.check?.jobId && props.jobToken)
   function patch(change: Partial<Work>) {
     update({ work: { ...change, touched: new Date().toISOString() } })
   }
@@ -71,7 +75,7 @@ export function Workspace(props: WorkspaceProps) {
     patch({ step: n })
     window.scrollTo(0, 0)
   }
-  const common = { issue, work, update: patch, toast, go, ready, stale: props.stale }
+  const common = { issue, work, update: patch, toast, go, ready, stale: props.stale, jobToken: props.jobToken }
   return (
     <main className="wrap review workspace">
       <div className="backbar">
@@ -123,11 +127,17 @@ export function Workspace(props: WorkspaceProps) {
         ))}
       </div>
       {step === 0 && <Review {...props} />}
-      {(step === 1 || (step === 2 && work.codex)) && !issue.demo &&
+      {checking && step !== 3 && <p className="pr-alert">
+        本机复测已关联当前补丁。<button className="text-btn" onClick={() => go(3)}>查看或停止复测</button>
+      </p>}
+      {work.codex?.jobId && step !== 1 && step !== 2 && <p className="pr-alert">
+        已关联本机 Codex 任务。<button className="text-btn" onClick={() => go(2)}>查看执行与回收</button>
+      </p>}
+      {!checking && (step === 1 || (step === 2 && (work.codex || work.path))) && !issue.demo &&
         <CodexPanel {...common} analysis={analysis} key={issueId(issue)} localCodex={props.localCodex} verified={done[0] && !props.refreshing} />}
-      {step === 1 && !work.codex && <Investigation {...common} />}
-      {step === 2 && !work.codex && <Changes {...common} committed={props.committed} />}
-      {step === 3 && <Verification {...common} />}
+      {step === 1 && !work.codex && !checking && <Investigation {...common} />}
+      {step === 2 && !work.codex && !checking && <Changes {...common} committed={props.committed} />}
+      {step === 3 && <Verification key={issueId(issue) + ':' + work.check?.digest} {...common} />}
       {step === 4 && <PullRequest {...common} cleanupSession={props.cleanupSession} />}
       <div className="flow-footer">
         {step > 0 && (
@@ -137,15 +147,14 @@ export function Workspace(props: WorkspaceProps) {
           </button>
         )}
         <span>{done.slice(0, 4).filter(Boolean).length} / 4 项提交准备已完成</span>
+        {step >= 2 && gap && <button className="text-btn preparation-gap" onClick={() => {
+          go(gap[0])
+          const field = gap[2]
+          if (field) requestAnimationFrame(() => document.getElementById(field)?.focus())
+        }}>{gap[1]}</button>}
         {step < 4 && (
           <button className="btn primary" onClick={() => go((step + 1) as Stage)}>
             {stages[step + 1]}
-            <ArrowRight />
-          </button>
-        )}
-        {step === 4 && !ready && (
-          <button className="btn" onClick={() => go(done.indexOf(false) as Stage)}>
-            补齐{stages[done.indexOf(false)]}
             <ArrowRight />
           </button>
         )}
@@ -264,7 +273,7 @@ export function Records({ notes, open, remove, exit, onStatus }: RecordsProps) {
                   {errors[key] && <p className="feedback-warning" role="alert">{errors[key]}</p>}
                 </div>
                 <div className="rec-progress">
-                  <span>{stages[w.step ?? 0]}</span>
+                  <span>{w.check?.jobId ? '本机复测' : w.codex?.jobId ? '本机 Codex' : stages[w.step ?? 0]}</span>
                   <div>
                     {steps.map((ok, k) => (
                       <i key={k} className={ok ? 'ok' : ''} />

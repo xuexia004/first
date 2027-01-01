@@ -13,6 +13,9 @@ type Brief = CodexTask & {
 }
 export type CodexWork = {
   task: Brief
+  jobId?: string
+  lastJobId?: string
+  prior?: Pick<Work, 'check' | 'summary' | 'command' | 'before' | 'after' | 'origin' | 'outcome' | 'exits' | 'publicVerification' | 'previousRun' | 'fixesIssue' | 'branch' | 'ref'>
   updatedAt: string
   previousSummary?: string
   report?: Omit<CodexResult, 'patch'>
@@ -41,8 +44,10 @@ export function makeTask(i: Issue, w: Work, tree: Context, acceptance: string, r
     throw Error('请核实真实 Issue 和仓库基线后重试。')
   if (!acceptance.trim()) throw Error('请说明如何判断任务完成。')
   const graph = w.graph?.index.ref === tree.ref && w.graph.issueUpdatedAt === i.updatedAt ? w.graph : undefined
+  const references = new Set((i.title + '\n' + i.body.slice(0, 24000)).match(/[\w.-]+(?:\/[\w.-]+)*/g))
   const paths = [...new Set([w.path, ...(w.otherFiles ?? []).map(f => f.path),
-    ...(graph?.nodes.map(n => n.path) ?? []), ...tree.paths].filter((s): s is string => !!s))].slice(0, 24)
+    ...(graph?.nodes.map(n => n.path) ?? []), ...tree.paths.filter(p => references.has(p)),
+    ...tree.paths].filter((s): s is string => !!s))].slice(0, 24)
   const contribution = policyForTask(i.repo, tree.ref, policy, list)
   if (list && !contribution.checklist)
     throw Error('清单与当前任务提交不一致或指南读取失败。请先重新读取贡献要求并核对版本。')
@@ -87,7 +92,7 @@ export function acceptCodex(work: Work, result: CodexResult): Partial<Work> {
       c.task.issue !== result.issue || work.pr?.tracked) throw Error('当前任务已变化，无法接收。')
   const { patch, ...report } = result
   return {
-    codex: { ...c, previousSummary: c.report ? c.previousSummary : work.summary, report },
+    codex: { ...c, jobId: undefined, previousSummary: c.report ? c.previousSummary : work.summary, report },
     branch: c.task.baseBranch, ref: c.task.baseSha,
     summary: report.summary, step: 3,
     check: {
