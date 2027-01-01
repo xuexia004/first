@@ -148,6 +148,10 @@ function savedList(owner: string): ListState | undefined {
   return state?.owner === owner && state.list?.view === listView() ? state.list : undefined
 }
 
+function missingScan(list: ListState, snapshot?: Scan) {
+  return !snapshot && (!!list.scanId || (list.view === 'discover' && list.source === 'scan'))
+}
+
 // A history entry preserves the result set, not a second authoritative copy
 // of a task's evidence. Linked PRs can change without touching updatedAt.
 function withTaskEvidence(row: Issue, notes: Record<string, Note>) {
@@ -174,13 +178,21 @@ function publicIssueUrl(hash: string) {
 
 function App({ initial, account }: { account: Identity; initial: Awaited<ReturnType<typeof initialNotes>> }) {
   const owner = account.session?.user.id ?? 'guest'
-  const [start] = useState(() => savedList(owner))
   const [recent] = useState(recentScans)
+  const demoLink = showcase || new URLSearchParams(location.search).get('demo') === '1'
+  const [{ start, expired, otherOwner }] = useState(() => {
+    const list = savedList(owner)
+    const otherOwner = history.state?.owner != null && history.state.owner !== owner
+    const expired = !!list && missingScan(list, recent.get(list.scanId))
+    return { start: expired || (demoLink && list?.source !== 'demo') ? undefined : list, expired, otherOwner }
+  })
   const [storedScan, setLast, scanError] = useLocal<Scan | null>('last', null)
   const [restoredScan, setRestoredScan] = useState(() => recent.get(start?.scanId))
   const last = restoredScan ?? storedScan
-  const [source, setSource] = useLocal<Source>('source', 'home')
-  const demoLink = showcase || new URLSearchParams(location.search).get('demo') === '1'
+  // Only an explicit switch changes the default for new tabs. Reload and
+  // history traversal restore a source and its matching snapshot together.
+  const [defaultSource, setDefaultSource] = useLocal<Source>('source', 'home')
+  const [source, setSource] = useState<Source>(() => expired || otherOwner ? 'home' : start?.source ?? defaultSource)
   const mode: Source = demoLink ? 'demo' : source === 'scan' && !last ? 'home' : source
   const [batch, setBatch] = useState(() => start?.batch ?? freshBatch())
   const [section, setSection] = useState<PersonalSection | undefined>(() =>
@@ -224,6 +236,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
   const sync = useNotes(initial, account.session, data.onRecords, data.sharing)
   useEffect(() => {
     if (account.message) toast(account.message)
+    else if (expired && !demoLink) toast('该次搜索或扫描记录已过期，请重新查询。')
   }, [account.message])
   const { notes, update: setNotes, failed: noteError, conflict } = sync
   const { skills, failed: skillError } = data
@@ -335,7 +348,8 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     setView(list.view)
     if (list.trend) setTrend(list.trend)
     const snapshot = recent.get(list.scanId)
-    if (list.scanId && !snapshot) {
+    if (missingScan(list, snapshot)) {
+      setRestoredScan(undefined)
       setSource('home')
       reset()
       toast('该次搜索或扫描记录已过期，请重新查询。')
@@ -389,6 +403,10 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
         restoreList(list)
       } else {
         setView(listView())
+        if (history.state?.owner != null && history.state.owner !== owner) {
+          setRestoredScan(undefined)
+          setSource('home')
+        }
         reset()
         window.scrollTo(0, 0)
       }
@@ -437,7 +455,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     // Evidence can move a pending issue to a different category while opening it.
     const target = discover && results?.issues.find((i) => issueId(i) === id)
     const list: ListState = {
-      view, source, trend, tab: target ? category(withTaskEvidence(target, notes)) : tab, feedTab, batch, selected: id, expanded, order, filters, repo, query, sort,
+      view, source: mode, trend, tab: target ? category(withTaskEvidence(target, notes)) : tab, feedTab, batch, selected: id, expanded, order, filters, repo, query, sort,
       scanId: discover && results ? recent.remember(results) : undefined,
       page: home && !discovery.feed ? currentPage : page, y: restoreY.current ?? window.scrollY,
     }
@@ -497,6 +515,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     navigate('discover', true)
     homeState.current = null
     setSource(next)
+    setDefaultSource(next)
     setSort(next === 'home' ? 'mixed' : 'rank')
     setTab('investigate')
     changeFeedTab('all')
