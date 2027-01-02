@@ -16,10 +16,19 @@ def button(page, label):
 def run(browser, url, screenshots=None):
     requests, errors = [], []
 
+    def record(request):
+        target = urlsplit(request.url)
+        # Edge opens its own downloads panel when the demo exports a patch.
+        # Its internal resources are outside the page and make no network call.
+        if target.scheme == 'edge' and target.netloc in {'downloads-hub', 'resources', 'fileicon'}:
+            return
+        if target[:3] != urlsplit(url)[:3]:
+            requests.append(request.url)
+
     def fresh(width=1440, height=960):
         ctx = browser.new_context(viewport={'width': width, 'height': height}, reduced_motion='reduce')
         ctx.set_default_timeout(6000)
-        ctx.on("request", lambda r: requests.append(r.url) if urlsplit(r.url)[:3] != urlsplit(url)[:3] else None)
+        ctx.on("request", record)
         ctx.on('page', lambda p: p.on('pageerror', lambda e: errors.append(str(e))))
         return ctx
 

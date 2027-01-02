@@ -19,6 +19,7 @@ from lab import run_lab
 class Workflow(Offline):
     assigned = False
     unavailable = False
+    linked = False
 
     def __call__(self, route):
         request = route.request
@@ -55,7 +56,9 @@ class Workflow(Offline):
                         state="open", updatedAt=UPDATED, comments=1)
         result = super().api(path, params)
         if path in ("/api/evidence", "/api/issue-status"):
-            result.update(body="Retry fails in client.py.", comments=0, prs=[])
+            result.update(body="Retry fails in client.py.", comments=0)
+            if not self.linked:
+                result.update(prs=[], events=[])
             if self.assigned:
                 result.update(assignees=["alice"], updatedAt="2026-03-03T01:00:00Z")
         return result
@@ -99,6 +102,7 @@ def exercise(p, fixture):
         field.press("Enter")
 
     p.context.route("**/*", fixture)
+    p.context.route("https://github.com/**", lambda route: route.fulfill(body="Offline comparison page"))
     p.set_default_timeout(15000)
     p.goto(ORIGIN + "/")
     pi = p.locator(".pi-shell")
@@ -107,7 +111,7 @@ def exercise(p, fixture):
     def assert_linked():
         expect(p.locator(".pr-record")).to_contain_text("Review PR 72")
         expect(approval).to_have_count(0)
-        expect(p.locator("a.wide")).to_have_count(0)
+        expect(button("前往 GitHub 预填 PR")).to_have_count(0)
 
     # A pending issue requires a successful lookup before a Pi write can be acknowledged.
     fixture.unavailable = True
@@ -169,10 +173,43 @@ def exercise(p, fixture):
     assert "手写内容仅尝试一次。" not in export()
     p.get_by_label("Fork 用户名").fill("fixture")
     approval.check()
-    expect(p.locator("a.wide")).to_have_attribute("target", "_blank")
-    params = parse_qs(urlsplit(p.locator("a.wide").get_attribute("href")).query)
+    compare = button("前往 GitHub 预填 PR")
+    # A second contributor opens a PR between approval and opening GitHub.
+    fixture.linked = True
+    with p.expect_popup() as stopped:
+        compare.click()
+    expect(p.locator(".flow-footer")).to_contain_text("3 / 4")
+    expect(approval).to_be_disabled()
+    expect(compare).to_be_disabled()
+    expect(body).to_have_value(edited)
+    expect(p.locator(".pr-layout")).to_contain_text("已发现关联 PR #72")
+    assert stopped.value.is_closed()
+    expect(p.locator(".pr-side")).to_contain_text("待核对 Issue")
+    button("返回核对 Issue 和关联 PR").click()
+    confirm_evidence()
+    step("PR 与跟进")
+    approval.check()
+    with p.expect_popup() as popup:
+        compare.click()
+    popup.value.wait_for_url("https://github.com/**")
+    assert popup.value.evaluate("window.opener === null")
+    params = parse_qs(urlsplit(popup.value.url).query)
+    popup.value.close()
     assert params["title"] == ["Retry once"] and params["body"] == [edited]
     assert "重试" not in str(params) and "手写内容" not in str(params)
+    # A reopened PR page also checks the current evidence, even before approval.
+    fixture.unavailable = True
+    p.reload()
+    expect(p.locator(".workspace")).to_contain_text("证据刷新失败")
+    expect(approval).to_be_disabled()
+    expect(body).to_have_value(edited)
+    expect(p.locator(".flow-footer")).to_contain_text("3 / 4")
+    fixture.unavailable = False
+    step("核对与沟通")
+    button("刷新证据").click()
+    confirm_evidence()
+    step("PR 与跟进")
+    expect(approval).to_be_enabled()
     draft_status = p.locator(".pr-editor .pr-heading > span")
     expect(draft_status).to_have_text("未关联 PR")
     p.get_by_label("PR 链接或编号").fill("72")
@@ -215,7 +252,7 @@ def exercise(p, fixture):
     button("解除关联").click()
     expect(approval).to_be_visible()
     expect(approval).to_be_disabled()
-    expect(p.locator("a.wide")).to_have_count(0)
+    expect(compare).to_be_disabled()
     p.get_by_label("PR 链接或编号").fill("72")
     button("关联 PR").click()
     assert_linked()

@@ -16,6 +16,7 @@ import uvicorn
 
 from workflow_desktop import ROOT, Workflow
 from test_codex_results import DATA, URL
+from contriblens_cli import handoff
 from backend.app import create_app
 import server
 
@@ -66,7 +67,7 @@ def exercise(browser, origin, home, local):
         if request.path == URL:
             reads.append(route.request.method)
             return route.continue_()
-        if request.path == "/api/session" or not request.path.startswith("/api/"):
+        if request.path in ("/api/session", "/api/verification/result") or not request.path.startswith("/api/"):
             return route.continue_()
         if request.path == "/api/related-prs":
             return route.fulfill(json={"items": [], "incomplete": False})
@@ -111,6 +112,25 @@ def exercise(browser, origin, home, local):
     chooser.value.set_files(path)
     expect(preview).to_be_enabled()
     assert reads == (["POST", "POST"] if local else []), reads
+    preview.click()
+    code = page.get_by_label("本机回传码")
+    expect(button("导入回归记录")).to_be_visible()
+    if local:
+        expect(code).to_be_visible()
+        record = {"version": 1, "commit": result["baseSha"], "patchSha256": result["patchSha256"],
+                  "image": "python", "command": "pytest -q",
+                  "baseline": {"passed": False, "exitCode": 1, "output": "AssertionError: private"},
+                  "result": {"passed": True, "exitCode": 0, "output": "7 passed, 2 skipped in 0.48s"}}
+        code.fill(handoff(record))
+        button("读取本机记录").click()
+        expect(page.locator(".run-origin")).to_contain_text("容器记录")
+        expect(code).to_have_value("")
+        button("根据复测记录填入英文摘要").click()
+        summary = page.get_by_label("公开验证摘要").input_value()
+        assert "private" not in summary and "7 passed, 2 skipped" in summary and "AssertionError" in summary
+        assert "pytest -q" in summary
+    else:
+        expect(code).to_have_count(0)
     page.close()
 
 

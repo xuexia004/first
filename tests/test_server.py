@@ -168,7 +168,32 @@ class ScanTests(unittest.TestCase):
             server.GitHub().get("/repos/other/repo")
             self.assertEqual(request.call_count, 3)
 
-    def test_feedback_retries_a_dropped_connection_once_but_never_an_http_error(self):
+    @patch("server.time.sleep")
+    def test_source_read_retry_budget_and_rejections(self, sleep):
+        with patch("server.build_opener") as opener, patch("investigation.context", return_value={"ok": True}):
+            request = opener.return_value.open
+            response = request.return_value
+            entered = response.__enter__.return_value
+            entered.headers = {}
+            entered.read.return_value = json.dumps(META).encode()
+            for error in (http.client.RemoteDisconnected(), TimeoutError(), server.URLError("TLS EOF"),
+                          HTTPError("https://api.github.com", 503, "offline", {}, None)):
+                request.reset_mock()
+                request.side_effect = [error, response]
+                self.assertEqual(server.investigate("context", "demo/tool", number="1"), {"ok": True})
+                self.assertEqual(request.call_count, 2)
+                self.assertEqual(request.call_args_list[0].args[0].full_url, request.call_args_list[1].args[0].full_url)
+            self.assertEqual(sleep.call_count, 4)
+            for status, headers in ((403, {}), (404, {}), (422, {}), (503, {"Retry-After": "60"}), (429, {})):
+                request.reset_mock()
+                request.side_effect = HTTPError("https://api.github.com", status, "rejected", headers, None)
+                with self.assertRaises(server.ScanError) as error:
+                    server.investigate("context", "demo/tool", number="1")
+                self.assertEqual(error.exception.status, status)
+                self.assertEqual(request.call_count, 1)
+            self.assertEqual(sleep.call_count, 4)
+
+    def test_feedback_retries_a_dropped_connection_once_but_never_an_http_rejection(self):
         client = server.GitHub()
         client.retry_transport = True
         path = "/repos/demo/tool/issues/1/comments?per_page=100&page=1"

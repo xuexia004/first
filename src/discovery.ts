@@ -3,7 +3,7 @@ import { api } from './workflow'
 import { languages } from './search'
 import { localKey } from './model'
 import { cachedBatch, saveBatch, type Feed } from './feedCache'
-import type { Issue } from './types'
+import type { Issue, PullReference } from './types'
 
 export type Source = 'home' | 'demo' | 'scan'
 
@@ -167,6 +167,7 @@ export type Repository = {
 }
 export type EventRow = {
   kind: string
+  pull?: PullReference
   author: string
   association?: 'OWNER' | 'MEMBER' | 'COLLABORATOR' | 'CONTRIBUTOR'
   createdAt: string

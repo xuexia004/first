@@ -25,6 +25,8 @@ function testGap(output: string) {
   if (node?.[1] === '0') return 'empty'
   if (node && /^(?:#|ℹ)\s+pass\s+0\s*$/m.test(text)) return 'skipped'
   if (/\b(?:Ran 0 tests|no tests ran|collected 0 items)\b/i.test(text)) return 'empty'
+  if (/^(?:=+ )?\d+ skipped(?:, \d+ warnings?)? in [\d.]+s(?: =+)?\s*$/m.test(text) &&
+      !/\b[1-9]\d* passed\b/.test(text)) return 'skipped'
   const runs = [...text.matchAll(/\bRan (\d+) tests?\b[^\r\n]{0,80}?\s+OK\b(?:[ \t]*\(([^)\r\n]*)\))?/g)]
   if (runs.length && runs.every(([, count, stats]) => /\bskipped=(\d+)\b/.exec(stats ?? '')?.[1] === count))
     return 'skipped'
@@ -35,15 +37,58 @@ export function importedTestGap(work: Work) {
     return testGap(work.after ?? '')
 }
 
+// Open-source logs may contain arbitrary text, paths, credentials or Markdown.
+// Render only fixed phrases, allowlisted commands and bounded numeric counters.
+function publicCommand(command: string) {
+  if (/^(?:python3?(?: -B)? -m unittest discover(?: -s tests)?(?: -v)?|(?:python3?(?: -B)? -m )?pytest(?: -[qv])?|node --test|npm test)$/.test(command))
+    return 'Ran `' + command + '` on both revisions.'
+  const script = /^(python3?(?: -B)?) (?:'[^'\r\n]+\.py'|[^' \r\n]+\.py)$/.exec(command)
+  if (script) return 'Ran the same Python script on both revisions with `' + script[1] + '`.'
+  return 'Ran the same check on both revisions.'
+}
+
+function runFacts(text: string) {
+  const facts: string[] = []
+  const checks = /^Independent JSON checks: (\d{1,7})\/(\d{1,7})\s*$/m.exec(text)
+  if (checks && +checks[2] > 0 && +checks[1] <= +checks[2])
+    facts.push(checks[1] + '/' + checks[2] + ' independent JSON checks passed')
+  const unit = /^Ran (\d{1,7}) tests?(?: in [\d.]+s)?\s+(OK|FAILED)(?: \(([^)\r\n]{1,120})\))?\s*$/m.exec(text)
+  if (unit) {
+    const counts = [...(unit[3] ?? '').matchAll(/\b(skipped|errors|failures|expected failures|unexpected successes)=(\d{1,7})\b/g)]
+    const stats = counts.map(([, key, count]) => count + ' ' + key)
+    facts.push('The unittest suite ran ' + unit[1] + (+unit[1] === 1 ? ' test' : ' tests') +
+      ' (' + [unit[2], ...stats].join(', ') + ')')
+  }
+  const pytest = /^(?:=+ )?(\d{1,7} (?:passed|failed|errors?|skipped|warnings?|xfailed|xpassed|deselected)(?:, \d{1,7} (?:passed|failed|errors?|skipped|warnings?|xfailed|xpassed|deselected)){0,8}) in [\d.]+s(?: =+)?\s*$/m.exec(text)
+  if (pytest) facts.push('Pytest reported ' + pytest[1])
+  const total = /^(?:#|ℹ) tests (\d{1,7})\s*$/m.exec(text)
+  const pass = /^(?:#|ℹ) pass (\d{1,7})\s*$/m.exec(text)
+  if (total && pass && +pass[1] <= +total[1]) {
+    const skipped = /^(?:#|ℹ) skipped ([1-9]\d{0,6})\s*$/m.exec(text)
+    facts.push(pass[1] + '/' + total[1] + ' Node tests passed' + (skipped ? ' (' + skipped[1] + ' skipped)' : ''))
+  }
+  return facts
+}
+
 export function verificationSummary(work: Work) {
-  if (!work.exits || work.outcome !== 'pass' || importedTestGap(work) ||
-      !['docker', 'local'].includes(work.origin ?? '') || work.exits.after !== 0) return
-  // Only include known public commands. Never copy command arguments or raw logs.
-  const command = ['python -B -m unittest discover -s tests', 'python -m unittest discover -s tests', 'node --test']
-    .find(c => c === work.command)
-  const check = command ? 'Running ' + command : 'The independent check'
-  return check + ' returned exit code ' + work.exits.before +
-    ' on the baseline. The patched revision passed the check (exit code 0).'
+  const exits = work.exits
+  if (!exits || !Number.isSafeInteger(exits.before) || work.outcome !== 'pass' || importedTestGap(work) ||
+      !['docker', 'local'].includes(work.origin ?? '') || exits.after !== 0) return
+  const clean = (text = '') => text.replace(/\x1b\[[0-9;]*m/g, '')
+  const before = clean(work.before)
+  const after = clean(work.after)
+  const baseline = runFacts(before)
+  const result = runFacts(after)
+  const error = /\b(JSONDecodeError|AssertionError|ValueError|TypeError|KeyError|SyntaxError|ModuleNotFoundError|ImportError|ReferenceError|UnicodeDecodeError)\b/.exec(before)
+  if (exits.before !== 0 && error) {
+    baseline.unshift(/\bJSONDecodeError:?\s+Unexpected UTF-8 BOM\b/.test(before)
+      ? 'The JSON decoder reported an unexpected UTF-8 BOM (JSONDecodeError)' : 'The run reported ' + error[1])
+  } else if (/^✗ /m.test(before)) baseline.unshift('A required assertion failed')
+  return [
+    publicCommand(work.command ?? ''),
+    ['The baseline returned exit code ' + exits.before, ...baseline].join('. ') + '.',
+    ['The patched revision passed (exit code 0)', ...result].join('. ') + '.',
+  ].join('\n\n')
 }
 
 export async function parseRun(raw: string, work: Work): Promise<Partial<Work>> {

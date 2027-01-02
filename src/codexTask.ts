@@ -1,7 +1,7 @@
 import { codexPatchStats, type CodexResult, type CodexTask } from './codexResult.ts'
 import type { Issue } from './types'
 import { externalRepo } from './recommend.ts'
-import type { Directory } from './SourceBrowser'
+import { relatedSource } from './sourceLookup.ts'
 import type { Context, Work } from './workflow'
 import { policyForTask, type Guidelines, type Checklist } from './contributionRules.ts'
 
@@ -26,17 +26,11 @@ export type Leads = { items: { number: number; title: string; state: string }[];
 // Keep the same pinned revision and let the local agent explore the full checkout.
 export async function taskContext(repo: string, issue: number, ref: string,
   request: <T>(path: string) => Promise<T>): Promise<Context> {
-  try {
-    return await request<Context>('context?' + new URLSearchParams({
-      repo, number: String(issue), ...(ref && { ref }),
-    }))
-  } catch {
-    const root = await request<Directory>('tree?' + new URLSearchParams({ repo, ref, path: '' }))
-    if (root.path !== '' || (ref && root.ref !== ref)) throw Error('根目录与任务基线不一致。')
-    const files = root.entries.filter(e => e.kind === 'file').map(e => e.name)
-    return { branch: root.branch, ref: root.ref, truncated: true,
-      guide: files.find(p => /^contributing(?:\.|$)/i.test(p)) ?? null, paths: files }
-  }
+  const root = await relatedSource(repo, issue, ref, request)
+  if (!('entries' in root)) return root
+  const files = root.entries.filter(e => e.kind === 'file').map(e => e.name)
+  return { branch: root.branch, ref: root.ref, truncated: true,
+    guide: files.find(p => /^contributing(?:\.|$)/i.test(p)) ?? null, paths: files }
 }
 
 export function makeTask(i: Issue, w: Work, tree: Context, acceptance: string, related?: Leads, policy?: Guidelines, list?: Checklist): Brief {

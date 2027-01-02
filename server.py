@@ -100,13 +100,15 @@ class GitHub:
         try:
             return self._get_once(path)
         except ScanError as exc:
-            # One bounded retry for a dropped connection on a feedback read.
-            # Never repeat HTTP rejections, rate limits or malformed payloads.
+            # Only selected idempotent reads retry, within the original deadline.
             reason = exc.__cause__
-            if (not self.retry_transport or self.limited.is_set() or exc.status not in (502, 504) or
-                    isinstance(reason, HTTPError) or not isinstance(reason, (HTTPException, OSError)) or
+            transient = (reason.code in (500, 502, 503, 504) if isinstance(reason, HTTPError)
+                         else isinstance(reason, (HTTPException, OSError)))
+            if (not self.retry_transport or not transient or self.limited.is_set() or
+                    exc.status not in (502, 504) or exc.retry_after or
                     self.deadline - time.monotonic() < 2):
                 raise
+        time.sleep(0.2)
         return self._get_once(path)
 
     def _get_once(self, path):
@@ -162,6 +164,12 @@ class GitHub:
                 raise ScanError(429, self.limit_notice, retry_after=self.retry_after) from exc
             if 300 <= exc.code < 400:
                 raise ScanError(422, "仓库地址已变更，请使用最新的仓库名。") from exc
+            if exc.code == 401:
+                raise ScanError(403, "GitHub 拒绝读取该内容，请核对仓库权限。") from exc
+            if 400 <= exc.code < 500:
+                raise ScanError(422, f"GitHub 拒绝该查询（HTTP {exc.code}），请检查请求参数。") from exc
+            if (exc.headers or {}).get("Retry-After"):
+                raise ScanError(503, "GitHub 暂时不可用，请稍后重试。", retry_after=rate_delay(exc.headers)) from exc
             raise ScanError(502, f"GitHub 请求失败（HTTP {exc.code}），请稍后重试。") from exc
         except TimeoutError as exc:
             raise ScanError(504, "GitHub 请求超时，请稍后重试。") from exc
@@ -331,7 +339,7 @@ def investigate(kind, repo, *, number=None, ref="", path="", fork="", branch="",
         raise ScanError(429, "当前调查请求过多，请稍后重试。")
     try:
         client = GitHub()
-        client.retry_transport = kind in ("pr", "feedback")
+        client.retry_transport = kind in ("pr", "feedback", "context", "tree", "file")
         meta, _ = client.get(f"/repos/{repo}")
         if meta["private"] or not valid_repo(meta["full_name"]) or meta["full_name"].lower() != repo.lower():
             raise ScanError(404, "只能调查公开的 GitHub 仓库。")

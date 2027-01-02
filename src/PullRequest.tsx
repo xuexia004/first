@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUpRight, ClipboardCheck, Copy, GitPullRequest, RefreshCw, RotateCcw } from 'lucide-react'
 import { changeTracking, evidenceNotice, generatePR, prReminder, staleTracking, states, type StageProps, type Tracked, type PRWork } from './workflow'
 import { Feedback } from './FeedbackPanel'
@@ -50,7 +50,12 @@ function compareUrl(
   return url
 }
 
-export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession }) {
+export function PullRequest(props: StageProps & {
+  cleanupSession?: ActiveSession
+  recheck: (mode: 'auto' | 'preflight') => Promise<boolean>
+  refreshing: boolean
+  reviewIssue?: () => void
+}) {
   const { issue, work, update, toast, ready } = props
   const pr = work.pr ?? {}
   const generated = generatePR(issue, work)
@@ -69,11 +74,17 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
   const destination = JSON.stringify([issue.repo, fork, head, base, work.ref, work.runVersion])
   const [existing, setExisting] = useState('')
   const [approved, setApproved] = useState(false)
+  const [checking, setChecking] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [input, setInput] = useState('')
   const [error, setError] = useState('')
   const [request, setRequest] = useState<number | null>(null)
   const lastAttempt = useRef<{ number: number; at: number } | null>(null)
+
+  const onEnter = useEffectEvent(() => {
+    if (!issue.demo && !tracked && !props.stale && !props.refreshing && !notice) void props.recheck('auto')
+  })
+  useEffect(() => { onEnter() }, [issue.repo, issue.number, tracked?.number])
 
   // Approval belongs to one visit, one set of evidence and one destination.
   useEffect(() => {
@@ -171,6 +182,40 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
     contentReady && !issue.demo && validFork && validBranch(head) && validBranch(base)
       ? compareUrl(issue.repo, base, fork, head, title, body)
       : null
+  const prefill = approved && !tracked && existing !== destination ? compare?.href : undefined
+  const pendingTab = useRef<Window | null>(null)
+  useLayoutEffect(() => () => {
+    // Cancel a pending handoff if the user edits the draft or leaves this step.
+    pendingTab.current?.close()
+    pendingTab.current = null
+  }, [prefill, destination, body])
+
+  async function openCompare() {
+    if (!prefill || checking) return
+    // Reserve a tab during the user gesture. Keep the draft out of its URL
+    // until a fresh check has succeeded for this exact revision.
+    const tab = window.open('about:blank', '_blank')
+    if (!tab) return toast('请允许本站打开新标签页后重试。')
+    tab.opener = null
+    tab.document.title = '正在核对关联 PR'
+    tab.document.body.textContent = '正在核对 Issue 和关联 PR…'
+    pendingTab.current = tab
+    setChecking(true)
+    try {
+      if (!await props.recheck('preflight') || pendingTab.current !== tab || tab.closed) return
+      const link = tab.document.createElement('a')
+      link.rel = 'noreferrer'
+      link.href = prefill
+      link.click()
+      pendingTab.current = null
+    } finally {
+      if (pendingTab.current === tab) {
+        pendingTab.current = null
+        tab.close()
+      }
+      setChecking(false)
+    }
+  }
   const changed = title !== generated.title || body !== generated.body || conflict
 
   return (
@@ -314,7 +359,8 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
             <ClipboardCheck />
             <h2>提交前审核</h2>
             <span>
-              {ready ? (work.outcome === 'skip' ? '已记录跳过原因' : '已完成前序验证') : '待完成验证'}
+              {props.refreshing ? '正在复查' : props.reviewIssue ? '待核对 Issue'
+                : ready ? (work.outcome === 'skip' ? '已记录跳过原因' : '已完成前序验证') : '待完成验证'}
             </span>
           </div>
           <div className="pr-pad">
@@ -322,7 +368,8 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
               <p>演示数据仅用于本地模拟，不会连接 GitHub 或发布 PR。</p>
             ) : (
               <>
-                {reminder && <p className="pr-alert">{reminder}</p>}
+                {props.refreshing ? <p role="status">正在核对 Issue 和关联 PR…</p>
+                  : reminder && <p className="pr-alert">{reminder}</p>}
                 <p>
                   <a href={`https://github.com/${issue.repo}/fork`} target="_blank" rel="noreferrer">创建个人 Fork ↗</a>，推送后核对来源分支。目标为{' '}
                   <strong>
@@ -378,10 +425,12 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
               />
               我已审阅改动、验证结果和 PR 内容
             </label>
-            {!contentReady && (
+            {!contentReady && !props.refreshing && (
               <p className="pr-alert">
                 {props.stale
                   ? '另一标签页已更新此任务，请先载入最新版本。'
+                  : props.reviewIssue
+                    ? <button className="text-btn" onClick={props.reviewIssue}>返回核对 Issue 和关联 PR</button>
                   : !ready
                     ? '请先完成前面的核对与验证。'
                     : reviewBlocked
@@ -411,13 +460,9 @@ export function PullRequest(props: StageProps & { cleanupSession?: ActiveSession
               </button>
             ) : (
               <>
-                {existing === destination ? <p className="pr-alert">此分支已有相同提交的 PR，请直接关联。</p> : contentReady && approved && compare ? (
-                  <a className="btn primary wide" href={compare.href} target="_blank" rel="noreferrer">
-                    前往 GitHub 预填 PR <ArrowUpRight />
-                  </a>
-                ) : (
-                  <button className="btn primary wide" disabled>
-                    前往 GitHub 预填 PR <ArrowUpRight />
+                {existing === destination ? <p className="pr-alert">此分支已有相同提交的 PR，请直接关联。</p> : (
+                  <button className="btn primary wide" disabled={!prefill || checking} onClick={openCompare}>
+                    {checking ? '正在复查关联 PR…' : '前往 GitHub 预填 PR'} <ArrowUpRight />
                   </button>
                 )}
                 <p className="pr-hint">

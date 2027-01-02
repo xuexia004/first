@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -20,12 +21,15 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import uuid
 
 from lab import validate_path
-from contriblens_codex import MAX_PATCH as MAX_GIT_PATCH, validate_patch_path
+from contriblens_codex import MAX_PATCH as MAX_GIT_PATCH, _link, _save, validate_patch_path
 
 MAX_PATCH = 1024 * 1024
+MAX_RECORD = 256000
+HANDOFF_SECONDS = 3600
 MAX_FILES = 8
 HUNK = re.compile(rb"@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@(?: .*)?\n")
 
@@ -143,6 +147,9 @@ def _no_tests(output):
     if node and (node[1] == "0" or re.search(r"^(?:#|ℹ)\s+pass\s+0\s*$", text, re.M)):
         return True
     if re.search(r"\b(?:Ran 0 tests|no tests ran|collected 0 items)\b", text, re.I):
+        return True
+    if (re.search(r"^(?:=+ )?\d+ skipped(?:, \d+ warnings?)? in [\d.]+s(?: =+)?\s*$", text, re.M)
+            and not re.search(r"\b[1-9]\d* passed\b", text)):
         return True
     runs = re.findall(r"\bRan (\d+) tests?\b[^\r\n]{0,80}?\s+OK\b(?:[ \t]*\(([^)\r\n]*)\))?", text)
     return bool(runs) and all(
@@ -281,6 +288,29 @@ def verify(repo, patch, image, command, *, local=False, expected=None, artifact=
     }
 
 
+def handoff(record):
+    """Offer a short-lived copy only on explicit request. Never move the user's output."""
+    raw = json.dumps(record, ensure_ascii=False).encode()
+    if len(raw) > MAX_RECORD:
+        raise ValueError("回归记录过大。")
+    directory = Path.home()
+    for part in (".contriblens", "verification"):
+        directory /= part
+        if _link(directory):
+            raise ValueError("不允许使用链接目录。")
+        directory.mkdir(mode=0o700, exist_ok=True)
+    for path in directory.glob("run-*.json"):
+        if re.fullmatch(r"run-[a-f0-9]{32}\.json", path.name) and not _link(path):
+            try:
+                if path.lstat().st_mtime < time.time() - HANDOFF_SECONDS:
+                    path.unlink()
+            except OSError:
+                pass
+    code = secrets.token_hex(16)
+    _save(directory / f"run-{code}.json", raw)
+    return code
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, required=True)
@@ -291,6 +321,7 @@ def main():
     parser.add_argument("--expect-output", help="要求输出最后 8 KiB 包含此文本")
     parser.add_argument("--expect-file", help="要求新生成指定相对路径的非空文件")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--handoff", action="store_true", help="另存本机临时副本，生成一小时有效的一次性回传码")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     try:
@@ -304,6 +335,11 @@ def main():
         with args.output.open("x", encoding="utf-8") as output:
             json.dump(record, output, ensure_ascii=False, indent=2)
         print(f"回归记录已写入 {args.output}，请核对测试输出。")
+        if args.handoff:
+            try:
+                print("本机回传码（1 小时内使用一次，请勿分享）", handoff(record))
+            except (OSError, ValueError):
+                print("无法生成本机回传码，仍可直接导入输出文件。", file=sys.stderr)
         if not record["result"]["exitCode"] and _no_tests(record["result"]["output"]):
             print("未验证。未发现测试或所有用例均已跳过，请检查环境和测试选择。", file=sys.stderr)
         return 0 if record["result"]["passed"] else 1

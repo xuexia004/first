@@ -49,7 +49,7 @@ import type { Issue } from './types'
 import '@fontsource-variable/dm-sans'
 import '@fontsource-variable/newsreader'
 import { GitHubSearch } from './GitHubSearch'
-import { api, evidenceChanged, invalidateEvidence, staleTracking, type StatusListener } from './workflow'
+import { api, evidenceChanged, invalidateEvidence, staleTracking, timelinePulls, type StatusListener } from './workflow'
 import type { SearchResult } from './search'
 import type { TrendOptions } from './Trends'
 import { useStarCounts, type StarRange } from './StarFilter'
@@ -58,7 +58,7 @@ import './agent.css'
 import './account.css'
 import { PersonalSpace, syncLabel, type PersonalSection } from './Account'
 import { OpenTasks, Progress, activeTasks } from './Progress'
-import { useResolvedLanguages, batchOrder, freshBatch, useDiscovery, timeText, type Source } from './discovery'
+import { useResolvedLanguages, batchOrder, freshBatch, useDiscovery, timeText, type Source, type Thread } from './discovery'
 import './desktop.css'
 import './site.css'
 import './contrast.css'
@@ -546,9 +546,17 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           sameIssue(invalid.issue, note.issue)) return prev
       return { ...prev, [key]: invalid }
     })
+    if (review && issueId(review) === key && thread && evidenceChanged(i, thread) === 'changed' &&
+        timelinePulls(i, thread).length) {
+      void showReview(i, undefined, { reload: 'auto', observed: thread })
+    }
   }
 
-  async function showReview(target = issue, change?: Partial<Note>, reload = false, via?: Note['via']): Promise<boolean> {
+  async function showReview(target = issue, change?: Partial<Note>, { via, reload, observed }: {
+    via?: Note['via']
+    reload?: 'manual' | 'auto' | 'preflight'
+    observed?: Thread
+  } = {}): Promise<boolean> {
     if (!target) return false
     pending.current?.abort()
     const known = notes[issueId(target)]
@@ -565,7 +573,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
     if (target.pending || (!target.demo && (reload || !target.prCheck))) {
       const controller = new AbortController()
       pending.current = controller
-      setOpening(issueId(target))
+      setOpening(reload === 'preflight' ? '' : issueId(target))
       try {
         const i = await api<Issue>(
           'evidence?' + new URLSearchParams({ repo: target.repo, number: String(target.number) }),
@@ -573,20 +581,32 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
           AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
         )
         if (controller.signal.aborted) return false
-        if (i.pending || !i.prCheck || issueId(i) !== issueId(target))
+        if (i.pending || !i.prCheck || issueId(i) !== issueId(target) || !Number.isFinite(Date.parse(i.updatedAt)) ||
+            ![i.prCheck.open, i.prCheck.timeline].every(s => ['complete', 'limited', 'unavailable'].includes(s)) ||
+            (i.prCheck.open === 'complete' && i.prCheck.timeline === 'complete' && !Array.isArray(i.prs)))
           throw Error('核实结果不完整，请刷新后重试。')
+        if (Date.parse(i.updatedAt) < Date.parse(target.updatedAt) ||
+            (observed && (Date.parse(i.updatedAt) < Date.parse(observed.updatedAt) || timelinePulls(i, observed).length)))
+          throw Error('查询结果与最新时间线不一致，请稍后刷新证据。')
+        setEvidenceFailure(undefined)
         if (reload) {
-          const changed = known?.work?.evidenceAlert || !sameIssue(target, i)
-          toast(changed ? '证据有更新，请重新核对。' : '已重新查询，证据没有变化。')
+          // A background refresh must never navigate, roll back a step or
+          // overwrite draft edits made while GitHub was responding.
+          const changed = !!observed || !!known?.work?.evidenceAlert || !sameIssue(target, i)
+          const failed = i.prCheck.timeline === 'unavailable' || i.prCheck.open === 'unavailable'
+          if (changed || failed) {
+            update(i, { issue: i, verified: [], work: { evidenceAlert: undefined } })
+            toast(failed ? '关联 PR 查询失败，请重新核实。' : '证据有更新，请重新核对。')
+          } else if (reload === 'manual') toast('已重新查询，证据没有变化。')
+          return !changed && !failed
         }
         target = i
         checked = true
-        setEvidenceFailure(undefined)
       } catch (err) {
         if (controller.signal.aborted) return false
         const reason = err instanceof Error && err.name !== 'TimeoutError' ? err.message : '请求超时，请稍后重试。'
         setEvidenceFailure({ id: issueId(target), reason })
-        if (known?.work) onStatus(target)
+        if (known?.work && !observed) onStatus(target)
         if (!reload && target.pending && !change) {
           toast('核实暂不可用，已打开原文。提交前请刷新证据。')
         } else {
@@ -906,7 +926,8 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             onStatus={onStatus}
             key={issueId(review)}
             stale={sync.stale === issueId(review) || conflict?.id === issueId(review)}
-            refresh={() => showReview(review, undefined, true)}
+            refresh={() => showReview(review, undefined, { reload: 'manual' })}
+            recheck={reload => showReview(review, undefined, { reload })}
             refreshing={opening === issueId(review)}
             evidenceFailure={evidenceFailure?.id === issueId(review) ? evidenceFailure.reason : undefined}
             issue={review}
@@ -1284,7 +1305,7 @@ function App({ initial, account }: { account: Identity; initial: Awaited<ReturnT
             }}
             close={() => setAgentOpen(false)}
             open={async (target, change, via) => {
-              if (!(await showReview(target, change, false, via))) return false
+              if (!(await showReview(target, change, { via }))) return false
               if (change && !(await sync.committed(issueId(target)))) {
                 toast('本地写入未完成，请检查存储空间或解决版本冲突。')
                 return false

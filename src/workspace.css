@@ -179,6 +179,22 @@
 .local-job .codex-actions > svg { color: var(--accent); width: 18px; }
 .local-job .ref, .local-job .error { margin: 0; overflow-wrap: anywhere; }
 .local-job .btn, .run-inputs .text-btn { justify-self: start; }
+.verification-transfer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+.verification-transfer input {
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.verification-transfer + small { margin-top: -8px; color: var(--muted); }
 .external-tests details { font-size: 14px; overflow-wrap: anywhere; padding: 6px 0; }
 .external-tests summary { cursor: pointer; }
 .external-tests p { white-space: pre-wrap; }
@@ -298,6 +314,10 @@
 .work-field textarea {
   min-height: 100px;
   resize: vertical;
+}
+#public-verification {
+  field-sizing: content;
+  max-height: 280px;
 }
 .panel-inner details {
   font-size: 14px;

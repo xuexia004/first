@@ -13,6 +13,7 @@ if not all(find_spec(package) for package in ("fastapi", "httpx", "sqlalchemy", 
 
 from fastapi.testclient import TestClient
 from backend.app import create_app
+from contriblens_cli import handoff
 
 
 ORIGIN = "http://127.0.0.1:3000"
@@ -57,6 +58,43 @@ class CodexResults(unittest.TestCase):
         user = {"username": "Alice", "password": "local-only-example"}
         self.assertEqual(self.client.post("/api/auth/local/register", json=user).status_code, 201)
         self.assertTrue(self.client.get(session).json()["localCodex"])
+
+    def test_cli_handoff_is_local_scoped_and_single_use(self):
+        url = "/api/verification/result"
+        run = {"exitCode": 0, "passed": True, "output": "private"}
+        record = {"version": 1, "commit": DATA["baseSha"], "patchSha256": DATA["patchSha256"],
+                  "baseline": run, "result": run, "command": "node --test", "image": "node"}
+        spec = {"id": handoff(record), "commit": record["commit"], "patchSha256": record["patchSha256"]}
+        self.assertRegex(spec["id"], "^[0-9a-f]{32}$")
+        for client in (self.browser(self.app, origin=None), self.browser(self.app, origin="http://other.example"),
+                       self.browser(self.app, peer="192.0.2.1")):
+            self.assertEqual(client.post(url, json=spec).status_code, 403)
+        self.assertEqual(self.client.post(url, headers={"Via": "proxy"}, json=spec).status_code, 403)
+        self.assertNotEqual(self.browser(create_app()).post(url, json=spec).status_code, 200)
+        for change, status in (({"id": "../file"}, 400), ({"path": str(self.path)}, 400),
+                               ({"patchSha256": "1" * 64}, 409), ({"commit": "f" * 40}, 409)):
+            reply = self.client.post(url, json={**spec, **change})
+            self.assertEqual(reply.status_code, status)
+            self.assertNotIn("private", reply.text)
+        response = self.client.post(url, json=spec)
+        self.assertEqual(response.json(), record)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(self.client.post(url, json=spec).status_code, 404)
+
+    def test_cli_handoff_expires_and_rejects_links(self):
+        url = "/api/verification/result"
+        spec = {"id": handoff({"version": 1}), "commit": DATA["baseSha"], "patchSha256": DATA["patchSha256"]}
+        path = self.home / ".contriblens" / "verification" / ("run-" + spec["id"] + ".json")
+        os.utime(path, (100, 100))
+        self.assertEqual(self.client.post(url, json=spec).status_code, 410)
+        handoff({"version": 1})
+        self.assertFalse(path.exists())
+        self.path.write_text("private", encoding="utf8")
+        os.link(self.path, path)
+        reply = self.client.post(url, json=spec)
+        self.assertEqual(reply.status_code, 400)
+        self.assertNotIn("private", reply.text)
+        self.assertTrue(path.exists())
 
     def test_local_result_only_raw_no_cache(self):
         response = self.client.post(URL, json={"id": TASK})

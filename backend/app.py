@@ -98,6 +98,7 @@ async def payload(request, path):
     allowed = {
         "/api/local-jobs": {"action", "id", "spec"},
         "/api/codex/result": {"id"},
+        "/api/verification/result": {"id", "commit", "patchSha256"},
         "/api/graph": {"repo", "ref", "action", "terms", "id"},
         "/api/agent": {"messages", "context", "tools", "provider"},
         "/api/contribution-checklist": {"repo", "ref", "provider"},
@@ -150,7 +151,7 @@ def create_app(local_dir=None):
         return {"status": "ok", "version": "0.7.0"}
 
     if local_dir is not None:
-        from backend.codex_results import check_local_request, read_result
+        from backend.codex_results import check_local_request, read_result, take_verification
 
         if hasattr(app.state, "local_identity"):
             from backend.local_jobs import LocalJobs
@@ -170,6 +171,13 @@ def create_app(local_dir=None):
             check_local_request(request)
             data = await payload(request, "/api/codex/result")
             body = await run_in_threadpool(read_result, data.get("id"), _unique_fields)
+            return Response(body, media_type="application/json")
+
+        @app.post("/api/verification/result")
+        async def verification_result(request: Request):
+            check_local_request(request)
+            data = await payload(request, "/api/verification/result")
+            body = await run_in_threadpool(take_verification, data, _unique_fields)
             return Response(body, media_type="application/json")
 
     @app.get("/api/assistant")

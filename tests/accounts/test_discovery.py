@@ -270,6 +270,9 @@ class PublicDiscovery(unittest.TestCase):
         self.assertFalse(data["hasNext"])
         rows = data["events"]
         self.assertEqual([r["kind"] for r in rows], ["labeled", "assigned", "commented", "cross-referenced", "closed"])
+        self.assertEqual(rows[3]["pull"], {"number": 13, "url": other["html_url"],
+                                          "title": other["title"], "state": "merged"})
+        self.assertNotIn("pull", rows[2])
         self.assertIn("@owner", rows[1]["body"])
         self.assertEqual(rows[2]["association"], "MEMBER")
         self.assertEqual(rows[2]["url"], ISSUE + "#issuecomment-19")

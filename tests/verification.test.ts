@@ -1,12 +1,45 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseRun, patchHash, downloadName } from '../src/verification.ts'
+import { parseRun, patchHash, downloadName, verificationSummary } from '../src/verification.ts'
 import { sourceRequest } from '../src/sourceRequest.ts'
 import { bilingualDraft, generatePR, reviewDraft } from '../src/prDraft.ts'
 import { progress, recheckedWork, type Work } from '../src/workflow.ts'
 import type { Issue } from '../src/types.ts'
 
 const issue = { repo: 'user/repo', number: 3, title: 'cli' } as Issue
+test('public summary includes regression facts from the run, never private commands or log text', async () => {
+  const patch = 'test patch'
+  const work = { ref: 'b'.repeat(40), check: { patch, checks: [], added: 0, removed: 0 } }
+  const run = (output: string, passed: boolean) => ({
+    output, passed, exitCode: passed ? 0 : 1, assertions: [{ name: 'private assertion', passed }],
+  })
+  const changed = await parseRun(JSON.stringify({
+    version: 2, command: "python -B 'C:\\private folder\\run.py'", commit: work.ref, patchSha256: await patchHash(patch),
+    baseline: run('FAIL private JSONDecodeError Unexpected UTF-8 BOM\nIndependent JSON checks: 14/18\r\nRan 12 tests in 0.08s\r\n\r\nOK\r\n', false),
+    result: run('Independent JSON checks: 18/18\r\nRan 14 tests in 0.02s\r\n\r\nOK\r\nghp_private', true),
+  }), work)
+  const publicText = verificationSummary(changed)!
+  assert.match(publicText, /python -B/)
+  assert.match(publicText, /unexpected UTF-8 BOM/)
+  assert.match(publicText, /14\/18.*\n\n.*18\/18/)
+  assert.match(publicText, /14 tests \(OK\)/)
+  assert.doesNotMatch(publicText, /private|ghp_|run\.py|C:\\/)
+  assert.equal(verificationSummary({ ...changed, origin: 'manual' }), undefined)
+  assert.match(verificationSummary({ ...changed, command: 'python -B -m unittest discover -s tests -v' })!,
+    /unittest discover -s tests -v/)
+})
+
+test('public verification counts skips, does not interpret zero exit as a reproduced failure', () => {
+  const work: Work = { origin: 'docker', outcome: 'pass', exits: { before: 0, after: 0 }, before: 'Exit 0',
+    command: 'pytest -q --token private', after: '===== 7 passed, 2 skipped in 0.48s =====' }
+  const text = verificationSummary(work)!
+  assert.match(text, /7 passed, 2 skipped/)
+  assert.doesNotMatch(text, /failed|private|token/)
+  assert.equal(verificationSummary({ ...work, after: '2 skipped in 0.05s' }), undefined)
+  assert.match(verificationSummary({ ...work, before: 'Exit 0\n✗ private', after: 'ℹ tests 4\nℹ pass 3\nℹ skipped 1' })!,
+    /assertion failed.*\n\n.*3\/4 Node tests passed \(1 skipped\)/)
+  assert.match(verificationSummary({ ...work, after: 'Ran 12 tests in 1s\nOK (skipped=1)' })!, /1 skipped/)
+})
 test('checking an untouched active file preserves evidence only for the same revision, diff and baseline', () => {
   const check = { patch: 'README change', checks: [], added: 1, removed: 0 }
   for (const origin of ['manual', 'local', 'docker'] as const) {

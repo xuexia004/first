@@ -117,6 +117,7 @@ def evidence(repo, number):
     if not valid_repo(repo) or not re.fullmatch(r"[1-9][0-9]{0,9}", str(number)):
         raise ScanError(400, "请提供有效的公开仓库名和 Issue 编号。")
     client = GitHub()
+    client.retry_transport = True
     try:
         meta, _ = client.get(f"/repos/{repo}")
         if (meta["private"] is not False or not valid_repo(meta["full_name"])

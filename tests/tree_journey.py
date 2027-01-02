@@ -46,7 +46,7 @@ class Tree(Offline):
             ]
             return dict(branch="main", ref=SHA, path=folder, truncated=not folder, entries=entries)
         if path == "/api/context":
-            return dict(branch="main", ref="b" * 40, paths=["README.md"], truncated=True, guide=None)
+            return dict(branch="main", ref=params.get("ref") or "b" * 40, paths=["README.md"], truncated=True, guide=None)
         if path == "/api/file":
             repo, name, ref = params["repo"], params["path"], params["ref"]
             contents = SOURCE if name == "src/trace.py" else "Hello"
@@ -118,8 +118,20 @@ def exercise(browser, dist, width, output):
     step("复现与修改")
     page.get_by_label("文件内容").fill("LOCAL EDIT")
     step("源码调查")
+    page.route("**/api/context?*", lambda route: route.fulfill(status=503, json={"error": "offline"}), times=1)
+    button("查找相关源码").click()
+    expect(page.get_by_role("status").filter(has_text="已打开提交")).to_contain_text(SHA[:12])
+    expect(button("打开目录 src")).to_be_visible()
+    assert trees()[-1]["ref"] == SHA
+    count = len(trees())
+    page.route("**/api/context?*", lambda route: route.fulfill(status=429, headers={"Retry-After": "72"},
+                                                             json={"error": "limited"}), times=1)
+    button("查找相关源码").click()
+    expect(page.get_by_role("alert").filter(has_text="GitHub 请求受限")).to_be_visible()
+    assert len(trees()) == count
     button("查找相关源码").click()
     expect(page.locator(".paths")).to_contain_text("README.md")
+    assert [params["ref"] for path, params in fixture.calls if path == "/api/context"][-1] == SHA
     button("浏览目录").click()
     button("文件 README.md").click()
     assert trees()[-1]["ref"] == SHA

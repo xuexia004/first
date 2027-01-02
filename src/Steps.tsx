@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { evidenceWarning } from './prDraft'
 import { editorText, restoreLineEndings } from './editorText'
-import { downloadName, importedTestGap, parseRun, verificationSummary } from './verification'
+import { downloadName, importedTestGap, parseRun, patchHash, verificationSummary } from './verification'
 import { ExternalTests, LocalJob } from './LocalJob'
 import { Select } from './SelectMenu'
 import { useModelProviders } from './modelProviders'
@@ -46,6 +46,7 @@ import {
 import { issueId } from './model'
 import GraphInvestigation from './GraphInvestigation'
 import { CodeLines, DirectoryList, type Directory, type Revision } from './SourceBrowser'
+import { relatedSource } from './sourceLookup'
 
 export function useJob() {
   const [busy, setBusy] = useState('')
@@ -126,6 +127,7 @@ export function Investigation({ issue, work: w, update, toast, stale }: StepProp
   const { busy, run, status } = useJob()
   const [tree, setTree] = useState<Context>()
   const [directory, setDirectory] = useState<Directory>()
+  const [fallback, setFallback] = useState(false)
   const past = useRef(new Map<string, Directory>())
   const [preview, setPreview] = useState<Source & Partial<Revision>>()
   const [query, setQuery] = useState('')
@@ -171,11 +173,14 @@ export function Investigation({ issue, work: w, update, toast, stale }: StepProp
     } else {
       run(
         '按 Issue 关键词查找文件',
-        () =>
-          api<Context>(
-            'context?' + new URLSearchParams({ repo: issue.repo, number: String(issue.number) }),
-          ),
+        () => relatedSource(issue.repo, issue.number, w.ref || directory?.ref || tree?.ref || '', api),
         (t) => {
+          if ('entries' in t) {
+            setDirectory(t)
+            setFallback(true)
+            return
+          }
+          setFallback(false)
           setTree(t)
           setDirectory(undefined)
           setPreview(undefined)
@@ -208,6 +213,7 @@ export function Investigation({ issue, work: w, update, toast, stale }: StepProp
         past.current.set(key, dir)
         if (past.current.size > 8) past.current.delete(past.current.keys().next().value!)
         setDirectory(dir)
+        setFallback(false)
       },
     )
   }
@@ -305,6 +311,9 @@ export function Investigation({ issue, work: w, update, toast, stale }: StepProp
           {tree && !guide && !directory && <small>候选中未找到贡献指南</small>}
         </div>
         {status}
+        {directory && fallback && <p role="status" className="explain">
+          暂时无法检索相关文件，已打开提交 {directory.ref.slice(0, 12)} 的根目录。可直接选文件或重试检索。
+        </p>}
         {directory ? (
           <DirectoryList
             key={directory.ref + ':' + directory.path}
@@ -811,19 +820,31 @@ function DiffLines({ text }: { text: string }) {
   )
 }
 
-export function Verification({ issue, work: w, update, go, jobToken, stale }: StepProps) {
+export function Verification({ issue, work: w, update, go, jobToken, stale, localCodex }: StepProps & { localCodex?: boolean }) {
   const { busy, run, status } = useJob()
   const file = useRef<HTMLInputElement>(null)
   const [record, setRecord] = useState('')
+  const [code, setCode] = useState('')
+  const local = localCodex && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
   if (!w.check?.patch)
     return <Missing text="先完成修改并生成补丁" action="复现与修改" onClick={() => go(2)} />
   const check = w.check
   const gap = importedTestGap(w)
   const outcome = gap ? undefined : w.outcome
+  const summary = !w.publicVerification?.trim() && verificationSummary(w)
   function acceptRun(data: Partial<Work>) {
     update({ ...data, check: { ...check, jobId: undefined },
       ...((w.before || w.after) && { previousRun: { before: w.before, after: w.after, command: w.command } }) })
     setRecord('')
+    setCode('')
+  }
+  function receive() {
+    run('读取本机回归记录', async () => {
+      const data = await api('verification/result', {
+        id: code.trim(), commit: w.ref, patchSha256: await patchHash(check.patch),
+      })
+      return parseRun(JSON.stringify(data), w)
+    }, acceptRun)
   }
   function importRun(input: Blob) {
     run(
@@ -907,10 +928,29 @@ export function Verification({ issue, work: w, update, go, jobToken, stale }: St
               请导入容器或本机验证记录，也可以手动填写。
               只把下方的公开摘要写入 PR 草稿。
             </p>
-            <button className="btn" disabled={busy} onClick={() => file.current?.click()}>
-              <Upload />
-              导入回归记录
-            </button>
+            {local && w.ref && <>
+              <div className="verification-transfer">
+                <input aria-label="本机回传码" autoComplete="off" spellCheck={false} maxLength={64}
+                  placeholder="粘贴 CLI 回传码" value={code} disabled={busy || stale}
+                  onChange={e => setCode(e.target.value.trim())} />
+                <button className="btn" disabled={busy || stale || !/^[a-f0-9]{32}$/.test(code)}
+                  onClick={receive}>读取本机记录</button>
+              </div>
+              <small>运行 CLI 时加 <code>--handoff</code> 生成一次性回传码，1 小时内有效。请勿分享。</small>
+            </>}
+            <div className="codex-actions">
+              <button className="btn" disabled={busy || stale} onClick={() => file.current?.click()}
+                onDragOver={e => e.preventDefault()}
+                onDrop={e => {
+                  e.preventDefault()
+                  const files = e.dataTransfer.files
+                  if (files.length === 1 && !busy && !stale && !e.currentTarget.matches(':disabled')) importRun(files[0])
+                }}>
+                <Upload />
+                导入回归记录
+              </button>
+              <span>或将 JSON 文件拖到按钮上</span>
+            </div>
             <input
               type="file"
               aria-label="回归记录文件"
@@ -930,14 +970,14 @@ export function Verification({ issue, work: w, update, go, jobToken, stale }: St
                 <textarea maxLength={256000} value={record} disabled={busy} spellCheck={false}
                   onChange={e => setRecord(e.target.value)} />
               </label>
-              <button className="btn" disabled={busy || !record.trim()}
+              <button className="btn" disabled={busy || stale || !record.trim()}
                 onClick={() => importRun(new Blob([record]))}>校验并导入</button>
             </details>
             {status}
             <details>
               <summary>如何在本机验证可信代码</summary>
               <p className="explain">在 ContribLens 目录运行，替换项目路径和测试命令。本机模式直接运行代码，不提供沙箱。仅对已审查的项目使用。</p>
-              <pre className="log">{`python contriblens_cli.py --local --repo ./project --patch "${downloadName(issue, w.ref, 'patch', w.check?.digest)}" --expect-output "OK" --output result.json -- python -m unittest discover -s tests`}</pre>
+              <pre className="log">{`python contriblens_cli.py --local --repo ./project --patch "${downloadName(issue, w.ref, 'patch', w.check?.digest)}" --expect-output "OK" ${local ? '--handoff ' : ''}--output result.json -- python -m unittest discover -s tests`}</pre>
               <p className="explain">--expect-output 检查输出末尾 8 KiB。也可用 --expect-file 要求生成非空文件。两次运行使用独立目录，断言失败时即使退出码为 0 也判失败。</p>
             </details>
             <details>
@@ -948,7 +988,7 @@ export function Verification({ issue, work: w, update, go, jobToken, stale }: St
               </p>
               <pre className="log">
                 python3 contriblens_cli.py --repo ./project --image python:3.12-alpine --patch{' '}
-                {downloadName(issue, w.ref, 'patch', w.check?.digest)} --output result.json -- python -m unittest discover
+                {downloadName(issue, w.ref, 'patch', w.check?.digest)} {local && '--handoff '}--output result.json -- python -m unittest discover
               </pre>
               <p className="explain">
                 测试完成后导入 result.json。准备 PR 前，在自己的分支执行 git apply --check{' '}
@@ -1006,8 +1046,8 @@ export function Verification({ issue, work: w, update, go, jobToken, stale }: St
               ))}
             </div>
             {outcome && <>
-              {outcome === 'pass' && !w.publicVerification?.trim() && verificationSummary(w) &&
-                <button className="text-btn" onClick={() => update({ publicVerification: verificationSummary(w) })}>
+              {summary &&
+                <button className="text-btn" onClick={() => update({ publicVerification: summary })}>
                   根据复测记录填入英文摘要</button>}
               <label className="work-field">
                 公开验证摘要（英文）{w.codex && <span aria-hidden="true"> *</span>}

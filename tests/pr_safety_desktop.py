@@ -37,6 +37,8 @@ def exercise(page, url):
             pr=dict(fork="testing", body="Old test notes\n\n" + MARKER),
         ),
     )
+    page.context.route("**/api/evidence?*", lambda route: route.fulfill(json=note["issue"]))
+    page.context.route("https://github.com/**", lambda route: route.fulfill(body="Offline comparison page"))
     page.evaluate("""note => {
         localStorage.setItem('contriblens:v1:notes', JSON.stringify({'demo/guide#32': note}))
         history.replaceState(null, '', '#review/' + encodeURIComponent('demo/guide#32'))
@@ -51,13 +53,17 @@ def exercise(page, url):
 
     body = page.get_by_label("说明与验证记录")
     approve = page.get_by_role("checkbox", name="我已审阅改动、验证结果和 PR 内容")
-    compare = page.locator("a.wide")
+    compare = button("前往 GitHub 预填 PR")
 
     def public_body():
         expect(approve).not_to_be_checked()
-        expect(compare).to_have_count(0)
+        expect(compare).to_be_disabled()
         approve.check()
-        link = urlsplit(compare.get_attribute("href"))
+        with page.expect_popup() as popup:
+            compare.click()
+        popup.value.wait_for_url("https://github.com/**")
+        link = urlsplit(popup.value.url)
+        popup.value.close()
         assert link.hostname == "github.com"
         query = parse_qs(link.query)
         assert MARKER not in str(query)
@@ -89,7 +95,7 @@ def exercise(page, url):
     clean = public_body()
     assert "Before: Exit 1" in clean and "After: Exit 0" in clean
     body.fill(clean + "\n\nReady for review.")
-    expect(compare).to_have_count(0)
+    expect(compare).to_be_disabled()
 
     step("回归验证")
     page.get_by_label("修改后或跳过原因").fill("Offline environment " + MARKER)
@@ -111,7 +117,7 @@ def exercise(page, url):
 
     body.fill(latest + "\nReported result: Passed")
     expect(approve).to_be_disabled()
-    expect(compare).to_have_count(0)
+    expect(compare).to_be_disabled()
     body.fill("Custom verification and hand-written notes")
     step("回归验证")
     page.get_by_label("修改后或跳过原因").fill("Tests completed " + MARKER)
@@ -119,7 +125,7 @@ def exercise(page, url):
     step("PR 与跟进")
     expect(approve).to_be_disabled()
     expect(button("复制正文")).to_be_disabled()
-    expect(compare).to_have_count(0)
+    expect(compare).to_be_disabled()
     button("采用最新草稿并保留旧稿").click()
     expect(page.locator(".pr-editor details")).to_contain_text("hand-written notes")
     assert "Reported result: Passed" in public_body()
@@ -129,7 +135,7 @@ def exercise(page, url):
     other.get_by_label("修改后或跳过原因").fill("New verification in another tab")
     other.get_by_role("button", name="说明原因后跳过").click()
     expect(approve).to_be_disabled()
-    expect(compare).to_have_count(0)
+    expect(compare).to_be_disabled()
     expect(button("复制正文")).to_be_disabled()
     expect(button("导出记录")).to_be_disabled()
     other.close()

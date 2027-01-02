@@ -84,6 +84,22 @@ export type Context = {
 export type Source = { path: string; content: string; url: string }
 export type Example = { path: string; original: string; suggested: string; command: string }
 
+// A new cross-reference need not advance the issue's updatedAt. Match the
+// full URL so an unrelated Issue or the same PR number in a fork cannot match.
+export function timelinePulls(issue: Issue, thread: Thread) {
+  const known = new Set(issue.prs?.map(p => p.url.toLowerCase()))
+  const pulls: Thread['events'] = []
+  for (const event of thread.events) {
+    if (event.kind !== 'cross-referenced') continue
+    const url = event.url
+    const match = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/([1-9]\d{0,9})$/i.exec(url)
+    if (!match || known.has(url.toLowerCase())) continue
+    known.add(url.toLowerCase())
+    pulls.push(event)
+  }
+  return pulls
+}
+
 // The timeline is cached separately from the evidence endpoint. Never replace
 // a fresh check with a slower response for an earlier revision.
 export function evidenceChanged(issue: Issue, thread?: Thread): EvidenceAlert | undefined {
@@ -100,12 +116,15 @@ export function evidenceChanged(issue: Issue, thread?: Thread): EvidenceAlert | 
     thread.title !== issue.title ||
     (!issue.pending && thread.body !== issue.body) ||
     !sameNames(thread.labels, issue.labels) ||
-    !sameNames(thread.assignees, issue.assignees)
+    !sameNames(thread.assignees, issue.assignees) ||
+    timelinePulls(issue, thread).length
   ) return 'changed'
 }
 
 export function invalidateEvidence(note: Note, alert: EvidenceAlert, thread?: Thread): Note {
   if (note.issue.demo) return note
+  const additions = thread && alert === 'changed' ? timelinePulls(note.issue, thread)
+    .flatMap(e => e.pull?.url === e.url ? [e.pull] : []) : []
   const current = thread && alert !== 'unavailable'
     ? {
         title: thread.title, body: thread.body, updatedAt: thread.updatedAt,
@@ -116,7 +135,11 @@ export function invalidateEvidence(note: Note, alert: EvidenceAlert, thread?: Th
   return {
     ...note,
     issue: {
-      ...note.issue, ...current, prs: null, possiblePrs: undefined, discussion: null,
+      ...note.issue, ...current,
+      // Unknown coverage is not evidence that a known PR disappeared. Keep
+      // positive references so a subsequent timeline page won't rediscover them.
+      prs: additions.length || note.issue.prs?.length ? [...(note.issue.prs ?? []), ...additions] : null,
+      possiblePrs: undefined, discussion: null,
       prCheck: { timeline: 'unavailable', open: 'unavailable' },
     },
     verified: [],
@@ -130,6 +153,8 @@ export function evidenceNotice(issue: Issue, work: Work) {
   if (work.evidenceAlert === 'changed') return 'GitHub 有更新，请刷新证据并重新核对。'
   if (work.evidenceAlert === 'unavailable') return '证据刷新失败，旧核对已失效。请重新刷新证据。'
   if (issue.pending || !issue.prCheck) return '证据尚未核实，请先刷新证据。'
+  if (issue.prCheck.timeline === 'unavailable' || issue.prCheck.open === 'unavailable')
+    return '关联 PR 查询失败，请刷新证据后再核对。'
   return ''
 }
 
@@ -211,17 +236,21 @@ export async function api<T>(path: string, body?: object, signal?: AbortSignal):
     }),
     signal: signal ?? AbortSignal.timeout(90000),
   })
-  if (response.status === 401) throw Error('站点访问已过期，请刷新页面并重新登录后重试。')
+  const failure = (message: string) => Object.assign(Error(message), {
+    status: response.status, retryLater: response.headers.has('Retry-After'),
+  })
+  if (response.status === 401) throw failure('站点访问已过期，请刷新页面并重新登录后重试。')
   const data = await response.json().catch(() => {
-    throw Error('服务暂时无法响应，请稍后重试。')
+    throw failure('服务暂时无法响应，请稍后重试。')
   })
   if (!response.ok) {
     const retry = Number(response.headers.get('Retry-After'))
-    if (response.status === 429 && path.startsWith('evidence?') && Number.isSafeInteger(retry) && retry > 0 && retry <= 86400) {
+    if ([429, 503].includes(response.status) && /^(evidence|context|tree|file)\?/.test(path) &&
+        Number.isSafeInteger(retry) && retry > 0 && retry <= 86400) {
       const after = new Date(Date.now() + retry * 1000)
-      throw Error('GitHub 请求受限，预计 ' + after.toLocaleTimeString('zh-CN', { hour12: false }) + ' 后可重试。')
+      throw failure('GitHub 请求受限，预计 ' + after.toLocaleTimeString('zh-CN', { hour12: false }) + ' 后可重试。')
     }
-    throw Error(data.error || '请求失败，请重试。')
+    throw failure(data.error || '请求失败，请重试。')
   }
   return data as T
 }

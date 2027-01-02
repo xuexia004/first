@@ -15,8 +15,11 @@ class History(Search):
         if path == "/api/scan":
             return {"issues": ISSUES[:1], "scannedAt": UPDATED}
         data = super().api(path, params)
-        if path == "/api/evidence" and not self.linked:
-            data["prs"] = []
+        if not self.linked:
+            if path == "/api/evidence":
+                data["prs"] = []
+            elif path == "/api/issue-status":
+                data["events"] = [e for e in data["events"] if e["kind"] != "cross-referenced"]
         return data
 
 
@@ -55,7 +58,9 @@ def exercise(browser, dist, scan):
     click("核实并进入工作区")
     verify()
     fixture.linked = True
-    click("刷新证据")
+    # The PR appears without any update to the issue timestamp. The search
+    # route sees it first in the timeline, the scan route uses manual refresh.
+    click("刷新证据" if scan else "刷新动态")
     expect(page.locator(".progress")).to_contain_text("0 / 3")
     expect(page.locator(".evidence-list")).to_contain_text("发现 1 个关联 PR")
     verify()

@@ -47,6 +47,7 @@ type WorkspaceProps = {
   cleanupSession?: ActiveSession
   issue: Issue
   refresh: () => void
+  recheck: (mode: 'auto' | 'preflight') => Promise<boolean>
   onStatus: StatusListener
   refreshing: boolean
   evidenceFailure?: string
@@ -137,8 +138,11 @@ export function Workspace(props: WorkspaceProps) {
         <CodexPanel {...common} analysis={analysis} key={issueId(issue)} localCodex={props.localCodex} verified={done[0] && !props.refreshing} />}
       {step === 1 && !work.codex && !checking && <Investigation {...common} />}
       {step === 2 && !work.codex && !checking && <Changes {...common} committed={props.committed} />}
-      {step === 3 && <Verification key={issueId(issue) + ':' + work.check?.digest} {...common} />}
-      {step === 4 && <PullRequest {...common} cleanupSession={props.cleanupSession} />}
+      {step === 3 && <Verification key={issueId(issue) + ':' + work.check?.digest} {...common}
+        localCodex={props.localCodex} />}
+      {step === 4 && <PullRequest {...common} recheck={props.recheck} refreshing={props.refreshing}
+        reviewIssue={!done[0] && !issue.demo ? () => go(0) : undefined}
+        cleanupSession={props.cleanupSession} />}
       <div className="flow-footer">
         {step > 0 && (
           <button className="back" onClick={() => go((step - 1) as Stage)}>

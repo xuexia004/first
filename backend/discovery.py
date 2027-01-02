@@ -284,6 +284,7 @@ _ACTIONS = {
 
 
 def _event(row, repo, issue_url):
+    pull = None
     kind = _text(row["event"])
     author = _text((row.get("actor") or row.get("user") or {}).get("login") or "")
     created = _text(row.get("created_at") or (row.get("committer") or {}).get("date") or "")
@@ -299,15 +300,16 @@ def _event(row, repo, issue_url):
         link = _RELATED.fullmatch(url)
         if not link or type(source["number"]) is not int or int(link[2]) != source["number"]:
             raise ValueError
-        state = "已关闭" if source["state"] == "closed" else "开放中"
-        if (source.get("pull_request") or {}).get("merged_at"):
-            state = "已合并"
+        status = "merged" if (source.get("pull_request") or {}).get("merged_at") else source["state"]
+        state = {"closed": "已关闭", "open": "开放中", "merged": "已合并"}[status]
         item = "PR" if link[1] == "pull" else "Issue"
         source_repo = url.removeprefix("https://github.com/").rsplit("/", 2)[0]
         if not valid_repo(source_repo):
             raise ValueError
         prefix = "" if source_repo.lower() == repo.lower() else source_repo + " "
         body = f"在 {prefix}{item} #{link[2]} 中引用了此任务 · {state} · " + _text(source["title"])
+        if item == "PR":
+            pull = {"url": url, "number": source["number"], "title": source["title"], "state": status}
     elif kind in ("labeled", "unlabeled"):
         body = ("添加标签 " if kind == "labeled" else "移除标签 ") + _text(row["label"]["name"])
     elif kind in ("assigned", "unassigned"):
@@ -329,6 +331,8 @@ def _event(row, repo, issue_url):
     else:
         body = _ACTIONS.get(kind, "GitHub 事件 · " + kind)
     result = {"kind": kind, "author": author, "createdAt": created, "body": body, "url": url}
+    if pull:
+        result["pull"] = pull
     if kind == "commented" and row.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"):
         result["association"] = row["author_association"]
     return result

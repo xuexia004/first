@@ -97,6 +97,8 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(cli._no_tests("# tests 0\n# pass 0\n"))
         self.assertTrue(cli._no_tests("ℹ tests 2\nℹ pass 0\nℹ skipped 2"))
         self.assertFalse(cli._no_tests("# tests 2\n# pass 1\n# skipped 1\n"))
+        self.assertTrue(cli._no_tests("===== 2 skipped in 0.08s ====="))
+        self.assertFalse(cli._no_tests("1 passed, 2 skipped in 0.08s"))
 
     def test_collect_partial_staging_add_delete_no_final_newline(self):
         self.git("config", "core.autocrlf", "false")
